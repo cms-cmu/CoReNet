@@ -13,9 +13,9 @@ Candidate enumeration from a decay tree, and the index-gather reinforce layers.
 
 2. ``ReinforceLayer`` -- gathers the child pixels of every parent candidate, interleaves them with the
    parent pixel ``[c_1 .. c_k, parent]`` and applies a kernel = stride = k+1 GBN convolution. With
-   ``symmetric_pair=True`` (k = 2, interchangeable composite children) the pair is replaced by its
-   fixed symmetric / antisymmetric combinations. ``ResNetBlock`` alternates these reinforce layers with
-   pixel-wise convolutions of the children.
+   ``symmetric_pair=True`` (k = 2, interchangeable children: the two b of a Higgs, the two Higgs of HH)
+   the pair is replaced by its fixed symmetric / antisymmetric combinations. ``ResNetBlock`` alternates
+   these reinforce layers with pixel-wise convolutions of the children.
 """
 
 from __future__ import annotations
