@@ -44,7 +44,7 @@ from corenet.models.network import CoReNet
 
 repo = Path(__file__).resolve().parent.parent
 CFG = repo / "examples" / "hh4b" / "hh4b.yaml"
-MAIN = Path(os.environ.get("CORENET_MAIN_REPO", "/nonexistent"))
+MAIN = Path(os.environ.get("CORENET_MAIN_REPO") or "/nonexistent")
 
 # (leaves, composites)
 VARIANTS = {
