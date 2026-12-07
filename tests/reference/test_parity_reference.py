@@ -57,7 +57,7 @@ from hcr.models.hcr_generic import HCRGeneric
 
 from corenet.data import H5Dataset
 from corenet.models import blocks, combinatorics
-from corenet.models.config import parse_config
+from corenet.models.config import PAIR_SYMMETRY_DEFAULT, parse_config
 from corenet.models.network import CoReNet
 
 repo = Path(__file__).resolve().parents[2]
@@ -154,6 +154,8 @@ def test_example_config_matches_reference(topology):
     # training options after the defaults are filled in: an omitted key equal to its default passes
     new_t = dataclasses.asdict(parse_config(cfg).training)
     ref_t = dataclasses.asdict(ref_parse(ref_cfg).training)
+    # an option the reference does not have must be at its default, the reference network
+    assert new_t.pop("pair_symmetry") == PAIR_SYMMETRY_DEFAULT
     assert new_t == ref_t, f"{topology}: training options {new_t} vs {ref_t}"
 
 
