@@ -40,10 +40,10 @@ PERMS = [list(p) for p in itertools.permutations(range(4))]
 
 # run -> (b role line, dijet = leaves pair symmetry); the quadjet level keeps its default (input)
 RUNS = {
-    "V1": ("jets btag 4", "output"),
-    "A": ("jets btag 4 order pt", "output"),
-    "B": ("jets btag 4 order pt rank", "output"),
-    "C": ("jets btag 4 order pt", "ordered"),
+    "btag-output": ("jets btag 4", "output"),
+    "pt-output": ("jets btag 4 order pt", "output"),
+    "pt-output-rank": ("jets btag 4 order pt rank", "output"),
+    "pt-ordered": ("jets btag 4 order pt", "ordered"),
 }
 
 
@@ -123,13 +123,13 @@ def test_loader_order_and_rank(sample):
     path, cols = sample
     ds = {k: H5Dataset(path, parse_config(cfg_of(v[0]))) for k, v in RUNS.items()}
     ds["rank"] = H5Dataset(path, parse_config(cfg_of("jets btag 4 rank")))
-    ref, a, b = ds["V1"], ds["A"], ds["B"]
+    ref, a, b = ds["btag-output"], ds["pt-output"], ds["pt-output-rank"]
     n = len(ref)
     assert a.inputs["b"].shape == (n, 5, 4) and b.inputs["b"].shape == (n, 6, 4)
     for d in ds.values():  # the other jets, the event scalars: untouched
         assert torch.equal(d.inputs["other"], ref.inputs["other"])
         assert torch.equal(d.inputs["event"], ref.inputs["event"])
-    assert torch.equal(ds["C"].inputs["b"], a.inputs["b"])
+    assert torch.equal(ds["pt-ordered"].inputs["b"], a.inputs["b"])
     # rank without order: the published tensor plus the channel 0, 1/3, 2/3, 1 (-1 in an absent slot)
     r = ds["rank"].inputs["b"]
     assert torch.equal(r[:, [0, 1, 2, 3, 5]], ref.inputs["b"])
@@ -192,45 +192,51 @@ def build(run, reflect_eta, warm=3):
     """Network with frozen input statistics and non-trivial running statistics in every GBN."""
     torch.manual_seed(0)
     model = CoReNet(spec_of(run, reflect_eta), device="cpu")
-    x = make_inputs(rank=run == "B")
+    x = make_inputs(rank=run == "pt-output-rank")
     model.updateMeanStd(x)
     model.initMeanStd()
     model.train()
     model.setGhostBatches(4)
     with torch.no_grad():
         for i in range(warm):
-            model(make_inputs(seed=100 + i, rank=run == "B"))
+            model(make_inputs(seed=100 + i, rank=run == "pt-output-rank"))
     return model, x
 
 
 def test_rank_is_an_input_of_the_candidates_only():
-    v1, b = (CoReNet(spec_of(r), device="cpu") for r in ("V1", "B"))
+    bt, b = (
+        CoReNet(spec_of(r), device="cpu") for r in ("btag-output", "pt-output-rank")
+    )
     assert (
-        v1._extras("b") == []
+        bt._extras("b") == []
         and b._extras("b") == ["rank"]
         and b._extras("other") == []
     )
     assert (
-        v1.leaf_embed["b"].embed.features == 4 and b.leaf_embed["b"].embed.features == 5
+        bt.leaf_embed["b"].embed.features == 4 and b.leaf_embed["b"].embed.features == 5
     )
     assert (
         b.context["HH"].embed.embed.features == 4
     )  # the context objects carry no rank
     d = {
-        k: v.numel() - v1.state_dict()[k].numel()
+        k: v.numel() - bt.state_dict()[k].numel()
         for k, v in b.state_dict().items()
-        if v.shape != v1.state_dict()[k].shape
+        if v.shape != bt.state_dict()[k].shape
     }
-    assert list(b.state_dict()) == list(v1.state_dict())
+    assert list(b.state_dict()) == list(bt.state_dict())
     assert all(k.startswith("leaf_embed.b.embed.") for k in d), d
     n = {
         r: sum(p.numel() for p in m.parameters() if p.requires_grad)
-        for r, m in (("V1", v1), ("B", b))
+        for r, m in (("btag-output", bt), ("pt-output-rank", b))
     }
     # one more input of the b embedding: d / 2 = 4 weights (phase-symmetric layer)
-    assert n["V1"] == 1444 and n["B"] == 1448 and sum(d.values()) >= 4, d
+    assert (
+        n["btag-output"] == 1444
+        and n["pt-output-rank"] == 1448
+        and sum(d.values()) >= 4
+    ), d
     # the channel is used: changing it changes the output
-    model, x = build("B", reflect_eta=False)
+    model, x = build("pt-output-rank", reflect_eta=False)
     model.eval()
     y = {**x, "b": x["b"].clone()}
     y["b"][:, 4] = 1 - y["b"][:, 4]
@@ -256,7 +262,7 @@ def test_rank_alone_on_the_default_network():
     assert n == [1444, 1448]
 
 
-@pytest.mark.parametrize("run", ["A", "B"])
+@pytest.mark.parametrize("run", ["pt-output", "pt-output-rank"])
 def test_candidate_permutation_invariance(run):
     """Dijet output-symmetric, quadjet input-symmetric, no eta reflection: the logits and the set of view
     scores are the same for all 24 orders of the four candidates, in train mode (ghost batches, batch
@@ -285,7 +291,7 @@ def test_candidate_permutation_invariance(run):
                 ), (mode, perm)
 
 
-@pytest.mark.parametrize("run", ["A", "B"])
+@pytest.mark.parametrize("run", ["pt-output", "pt-output-rank"])
 def test_reflect_eta_is_the_only_order_dependence(run):
     """With ``reflect_eta`` (the default, and the setting of the trainings) every eta is multiplied by the
     sign of eta of slot 0 of the b role. A permutation that keeps slot 0 changes nothing; one that brings
@@ -322,8 +328,8 @@ def test_reflect_eta_is_the_only_order_dependence(run):
 
 
 def test_ordered_dijets_depend_on_the_candidate_order():
-    """Sensitivity guard: run C (ordered dijet level) fails the same check."""
-    model, x = build("C", reflect_eta=False)
+    """Sensitivity guard: pt-ordered (ordered dijet level) fails the same check."""
+    model, x = build("pt-ordered", reflect_eta=False)
     with torch.no_grad():
         for mode in ("train", "eval"):
             model.train(mode == "train")
@@ -337,21 +343,21 @@ def test_ordered_dijets_depend_on_the_candidate_order():
 
 
 @pytest.mark.parametrize("reflect_eta", [False, True])
-def test_run_a_against_v1_through_the_loader(sample, reflect_eta):
-    """The same network (dijet output-symmetric) on the loader's tensors in b-tag order (V1) and in pT order
-    (A). Without ``reflect_eta`` the outputs agree for every event. With it they agree exactly for the events
+def test_pt_order_against_btag_order_through_the_loader(sample, reflect_eta):
+    """The same network (dijet output-symmetric) on the loader's tensors in b-tag order (btag-output) and in pT order
+    (pt-output). Without ``reflect_eta`` the outputs agree for every event. With it they agree exactly for the events
     whose leading-pT candidate and first b-tag-ordered candidate have the same eta sign."""
     path, _ = sample
-    v1 = H5Dataset(path, spec_of("V1", reflect_eta))
-    a = H5Dataset(path, spec_of("A", reflect_eta))
+    bt = H5Dataset(path, spec_of("btag-output", reflect_eta))
+    a = H5Dataset(path, spec_of("pt-output", reflect_eta))
     torch.manual_seed(0)
-    model = CoReNet(spec_of("A", reflect_eta), device="cpu")
+    model = CoReNet(spec_of("pt-output", reflect_eta), device="cpu")
     model.updateMeanStd(a.inputs)
     model.initMeanStd()
     model.eval()
     with torch.no_grad():
-        ya, yv = model(a.inputs)["logits"], model(v1.inputs)["logits"]
-    same_sign = (a.inputs["b"][:, 1, 0] < 0) == (v1.inputs["b"][:, 1, 0] < 0)
+        ya, yv = model(a.inputs)["logits"], model(bt.inputs)["logits"]
+    same_sign = (a.inputs["b"][:, 1, 0] < 0) == (bt.inputs["b"][:, 1, 0] < 0)
     assert torch.allclose(ya[same_sign], yv[same_sign], atol=1e-5)
     if reflect_eta:
         assert (~same_sign).float().mean() > 0.1

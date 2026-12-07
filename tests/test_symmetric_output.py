@@ -48,13 +48,17 @@ MAIN = Path(os.environ.get("CORENET_MAIN_REPO", "/nonexistent"))
 
 # (leaves, composites)
 VARIANTS = {
-    "V0": ("ordered", "input"),  # the published network
-    "V1": ("output", "input"),
-    "V2": ("ordered", "output"),
-    "V3": ("output", "output"),
-    "V4": ("input", "input"),
+    "ordered-input": ("ordered", "input"),  # the published network
+    "output-input": ("output", "input"),
+    "ordered-output": ("ordered", "output"),
+    "output-output": ("output", "output"),
+    "input-input": ("input", "input"),
 }
-SYMMETRIC = ["V1", "V3", "V4"]  # both levels exchange symmetric
+SYMMETRIC = [
+    "output-input",
+    "output-output",
+    "input-input",
+]  # both levels exchange symmetric
 # b-slot permutation -> permutation of the views {01|23}, {02|13}, {03|12}
 SWAPS = [
     ([1, 0, 2, 3], [0, 2, 1]),  # the two jets of the first dijet
@@ -136,7 +140,7 @@ def test_config_key_and_defaults():
 @pytest.mark.parametrize("variant", [None, *VARIANTS])
 def test_blocks_follow_the_configuration(variant):
     model = CoReNet(spec_of(variant), device="cpu")
-    leaves, composites = VARIANTS[variant or "V0"]
+    leaves, composites = VARIANTS[variant or "ordered-input"]
     for node, mode in (("H1", leaves), ("HH", composites)):
         block = model.resnet[node]
         assert block.symmetric_output == (mode == "output"), node
@@ -296,9 +300,9 @@ def test_jet_exchange_invariance(variant, reflect_eta):
                 ), (mode, perm)
 
 
-@pytest.mark.parametrize("variant", ["V0", "V2"])
+@pytest.mark.parametrize("variant", ["ordered-input", "ordered-output"])
 def test_ordered_dijets_are_not_exchange_invariant(variant):
-    """Sensitivity guard: with ordered dijets (the published default, and V2) the same check fails."""
+    """Sensitivity guard: with ordered dijets (the published default, and ordered-output) the same check fails."""
     model, x = build(variant)
     with torch.no_grad():
         for mode in ("train", "eval"):
@@ -342,18 +346,26 @@ def test_parameter_counts():
         total[v] = sum(p.numel() for p in model.parameters())
         trainable[v] = sum(p.numel() for p in model.parameters() if p.requires_grad)
         keys[v] = {k: tuple(t.shape) for k, t in model.state_dict().items()}
-    assert len(set(trainable.values())) == 1 and trainable["V0"] == 1444
-    assert total == {"V0": 1508, "V1": 1508, "V2": 1444, "V3": 1444, "V4": 1572}
+    assert len(set(trainable.values())) == 1 and trainable["ordered-input"] == 1444
+    assert total == {
+        "ordered-input": 1508,
+        "output-input": 1508,
+        "ordered-output": 1444,
+        "output-output": 1444,
+        "input-input": 1572,
+    }
     assert (
-        keys["V1"] == keys["V0"]
+        keys["output-input"] == keys["ordered-input"]
     )  # leaves ordered -> output: the published state dict
-    assert keys["V3"] == keys["V2"]  # leaves ordered -> output
-    fixed = {k for k in keys["V0"] if ".sym." in k or ".antisym." in k}
+    assert keys["output-output"] == keys["ordered-output"]  # leaves ordered -> output
+    fixed = {k for k in keys["ordered-input"] if ".sym." in k or ".antisym." in k}
     assert len(fixed) == 4 and all(k.startswith("resnet.HH.") for k in fixed)
-    assert {k: s for k, s in keys["V0"].items() if k not in fixed} == keys["V2"]
+    assert {k: s for k, s in keys["ordered-input"].items() if k not in fixed} == keys[
+        "ordered-output"
+    ]
 
 
-@pytest.mark.parametrize("variant", ["V3", "V1"])
+@pytest.mark.parametrize("variant", ["output-output", "output-input"])
 def test_running_statistics_do_not_depend_on_the_presentation(variant, steps=5):
     """N optimiser steps (4 ghost batches) on batches presented as (a, b) or as (b, a): every buffer and
     parameter stays finite and the two networks agree (to float rounding; the sums run in another order)."""
@@ -458,8 +470,8 @@ def test_defaults_equal_unmodified_main(tmp_path):
             assert torch.equal(ref[stage][k], new[stage][k]), (stage, k)
     for k in ("losses", "logits", "views", "event"):
         assert torch.equal(ref[k], new[k]), k
-    # and the unmodified weights load strictly into the default network and into V1 (same keys)
-    for variant in (None, "V1"):
+    # and the unmodified weights load strictly into the default network and into output-input (same keys)
+    for variant in (None, "output-input"):
         CoReNet(spec_of(variant, reflect_eta=True), device="cpu").load_state_dict(
             ref["trained"], strict=True
         )
