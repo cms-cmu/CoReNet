@@ -89,6 +89,27 @@ One output, `signal: HH`, hence two classes: 0 = rest (multijet), 1 = signal, re
 The network settings, all at their default values here. `examples/hh4b/hh4b_hyperparameters.yaml`
 is the same file with every network and training setting written out ([Options.md](./Options.md)).
 
+### Variant: the b-tag index as an input
+
+`examples/hh4b/hh4b_btag_index.yaml` is the same file with two lines changed:
+
+```yaml
+  b:     jets btag 4 order pt rank
+training:
+  pair_symmetry: {leaves: output, composites: input}
+```
+
+* `b: jets btag 4 order pt rank`: the same four jets as `jets btag 4`. `order pt` gives them to the
+  network leading pT first instead of tagged jets first. `rank` adds one input per jet: its position
+  in the b-tag ordering (0 for the first jet taken, 3 for the last) divided by 3. The network sees this
+  position, not the b tag itself; the `other` jets do not get it.
+* `pair_symmetry: {leaves: output, composites: input}`: each Higgs candidate is computed for both
+  orders of its two jets and the two results are averaged, so it does not depend on which jet comes
+  first ([Options.md](./Options.md)).
+
+Validate, train and evaluate it with the commands below, with `examples/hh4b/hh4b_btag_index.yaml` in
+place of `examples/hh4b/hh4b.yaml`. A model trained with `hh4b.yaml` does not load into this network.
+
 ## Validation
 
 ```bash
@@ -194,6 +215,7 @@ their own curves.
 |---|---|---|
 | the width of the network | `training: features` | `features: 16` |
 | how the 4 b jets are chosen | the `b` line in `objects` | `b: jets pt 4` (the 4 leading jets, b tag ignored) |
+| the order of the 4 b jets, the b-tag index as an input | the `b` line in `objects` | `b: jets btag 4 order pt rank` ([EventInfo.md](./EventInfo.md)) |
 | how many other jets the Higgs candidates see | the `other` line in `objects` | `other: jets rest 4` |
 | epochs, learning rate, decay | `--epochs`, `--lr`, `--lr-milestones`, `--lr-gamma`, `--freeze-epoch`, or the `trainer:` section | `--epochs 30 --lr-milestones 25 26 27 28 29 --freeze-epoch 25` |
 | batch size | `--batch-size-init` or `trainer: batch_size_init` | |

@@ -1,0 +1,26 @@
+# HH -> 4b with the b-tag index of each b-jet candidate as an input: the example of hh4b.yaml with the
+# candidates given to the network leading pT first, their position in the b-tag ordering as one more
+# input, and dijets that do not depend on the order of their two jets. See docs/HH4b.md.
+objects:
+  jets:  {features: [pt, eta, phi, mass], max: 12}         # INPUTS/Source (alias of "jets") in the H5 file; features = network inputs
+  b:     jets btag 4 order pt rank                          # the same 4 jets as "jets btag 4", leading pT first; + input: b-tag index / 3
+  other: jets rest 8                                        # up to 8 remaining jets
+event: [nSelJets, HT]                                       # computed from the jet collection
+
+hypotheses:
+  HH:
+    H1: [b, b]
+    H2: [b, b]
+    context: other           # the Higgs candidates also see the other jets of the event
+
+outputs:
+  signal: HH                 # label 1 = signal, label 0 = rest (multijet background)
+combine: [HH]
+
+training:
+  features: 8
+  attention_heads: 2
+  attention_gate: true
+  kv_projection: true
+  phase_symmetric: true
+  pair_symmetry: {leaves: output, composites: input}   # dijets: both jet orders, averaged
