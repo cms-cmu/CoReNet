@@ -8,6 +8,7 @@ The file grammar::
 
     objects:     jets: {features: [pt, eta, phi, mass], max: 12}         # collection: features = network inputs
                  b: jets btag 4                                          # role: <collection> <column> <n> [lowest]
+                                                                         #       [order <column>] [rank]
     event:       [nSelJets, HT]
     hypotheses:  HH: {H1: [b, b], H2: [b, b], context: other}
                  tt: {t_had: [b, W_had], t_lep: [b, W_lep]}               # W_had / W_lep reused by name
@@ -36,6 +37,8 @@ from .combinatorics import Node, Role
 KINEMATIC = ("pt", "eta", "phi", "mass")
 REST = "rest"  # the only reserved selector word: the members no earlier role took
 LOWEST = "lowest"  # trailing word of a role line: lowest value of the column first
+ORDER = "order"  # ``order <column>`` on a role line: present the selected members by decreasing <column>
+RANK = "rank"  # trailing word of a role line, and the name of the extra feature it adds to the role
 # treatment of a node with two interchangeable children (``training.pair_symmetry``), per kind of children
 PAIR_SYMMETRY = ("ordered", "input", "output")
 PAIR_SYMMETRY_DEFAULT = {"leaves": "ordered", "composites": "input"}
@@ -74,12 +77,19 @@ class RoleSpec:
     selector: str  # a column of the collection's group in the file (btag, pt, mass, ...) or ``rest``
     n: int
     ascending: bool = False  # ``lowest``: the n members with the lowest value first (default: highest first)
+    # ``order <column>``: the n selected members are presented to the network by decreasing <column> (ties: in
+    # selection order) instead of in selection order; the selection itself is unchanged. None: selection order
+    order: str | None = None
+    # ``rank``: one extra input channel of this role, the position of the member in the SELECTION order
+    # (0 = first selected), divided by n - 1 (so in [0, 1]); it stays with the member whatever ``order`` is
+    rank: bool = False
 
     @property
     def columns(self) -> tuple[str, ...]:
         """Columns the selector reads from the file, for the selection only: the column and pt (the tie
-        breaker; ``rest`` orders by pt or continues the previous role's order)."""
-        return ("pt",) if self.selector in (REST, "pt") else (self.selector, "pt")
+        breaker; ``rest`` orders by pt or continues the previous role's order), and the ``order`` column."""
+        cols = ("pt",) if self.selector in (REST, "pt") else (self.selector, "pt")
+        return cols if self.order is None or self.order in cols else (*cols, self.order)
 
 
 @dataclass
@@ -181,6 +191,14 @@ class NetworkSpec:
             else self.collections[leaf]
         )
 
+    def features_of(self, leaf: str) -> list[str]:
+        """The input channels of a leaf's tensor, in order (the presence flag follows): the features of its
+        collection, then ``rank`` for a role declared with it."""
+        feats = list(self.collection_of(leaf).features)
+        if leaf in self.roles and self.roles[leaf].rank:
+            feats.append(RANK)
+        return feats
+
     def selector_columns(self, collection: str) -> list[str]:
         """Columns the selectors of the roles on ``collection`` read from the file (selection only)."""
         out: list[str] = []
@@ -279,13 +297,21 @@ def _check_training(tr: dict) -> None:
 def _parse_role(name: str, text: str, collections: dict[str, Collection]) -> RoleSpec:
     """``<collection> <column> <n>``: the n members with the highest value of ``column`` (ties: highest pt);
     ``<collection> <column> <n> lowest``: the lowest first; ``<collection> rest <n>``: the members no earlier
-    role took. ``column`` is any per-member dataset of the collection's group in the file."""
-    m = re.fullmatch(rf"\s*(\w+)\s+(\w+)\s+(\d+)(?:\s+({LOWEST}))?\s*", text)
+    role took. ``column`` is any per-member dataset of the collection's group in the file. Optional, after
+    these and in this sequence: ``order <column>`` (present the selected members by decreasing <column>
+    instead of in selection order) and ``rank`` (extra input channel: position in the selection order,
+    scaled to [0, 1])."""
+    m = re.fullmatch(
+        rf"\s*(\w+)\s+(\w+)\s+(\d+)(?:\s+({LOWEST}))?(?:\s+{ORDER}\s+(\w+))?(?:\s+({RANK}))?\s*",
+        text,
+    )
     if not m:
         raise ConfigError(
-            f"objects.{name}: expected '<collection> <column> <n> [{LOWEST}]', got {text!r}"
+            f"objects.{name}: expected '<collection> <column> <n> [{LOWEST}]', got {text!r} "
+            f"(optionally followed by '{ORDER} <column>' and / or '{RANK}', in this sequence)"
         )
     coll, sel, n, tail = m.group(1), m.group(2), int(m.group(3)), m.group(4)
+    order, rank = m.group(5), m.group(6) is not None
     if coll not in collections:
         raise ConfigError(f"objects.{name}: unknown collection {coll!r}")
     if sel == REST and tail is not None:
@@ -296,7 +322,17 @@ def _parse_role(name: str, text: str, collections: dict[str, Collection]) -> Rol
         raise ConfigError(
             f"objects.{name}: n={n} must be within 1..max={collections[coll].max} of {coll}"
         )
-    return RoleSpec(name, coll, sel, n, ascending=tail == LOWEST)
+    if sel == REST and (order is not None or rank):
+        raise ConfigError(
+            f"objects.{name}: '{REST}' takes no '{ORDER}' or '{RANK}' (its order is the rest_order option)"
+        )
+    if rank and RANK in collections[coll].features:
+        raise ConfigError(
+            f"objects.{name}: '{RANK}' adds a feature named {RANK!r}, which {coll} already has"
+        )
+    return RoleSpec(
+        name, coll, sel, n, ascending=tail == LOWEST, order=order, rank=rank
+    )
 
 
 def _parse_tree(
@@ -567,8 +603,10 @@ def load_config(path: str | Path) -> NetworkSpec:
 __all__ = [
     "KINEMATIC",
     "LOWEST",
+    "ORDER",
     "PAIR_SYMMETRY",
     "PAIR_SYMMETRY_DEFAULT",
+    "RANK",
     "REST",
     "SECTIONS",
     "AttentionSpec",

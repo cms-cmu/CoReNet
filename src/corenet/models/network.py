@@ -412,13 +412,15 @@ class CoReNet(nn.Module):
         return sorted(nodes, key=dep)
 
     def _extras(self, role):
-        feats = self.spec.collection_of(role).features
+        feats = self.spec.features_of(
+            role
+        )  # the collection's features (+ rank of a role declared with it)
         return [
             f for f in feats if f not in KINEMATIC
         ]  # every non-kinematic feature is an input
 
     def _kinematic_channels(self, role):
-        feats = self.spec.collection_of(role).features
+        feats = self.spec.features_of(role)
         return [feats.index(k) if k in feats else None for k in KINEMATIC]
 
     def _table_of(self, name):
@@ -460,7 +462,7 @@ class CoReNet(nn.Module):
             for i, c in enumerate(chans):
                 if c is not None:
                     kin[:, i] = x[:, c]
-            feats = self.spec.collection_of(r).features
+            feats = self.spec.features_of(r)
             extras = [feats.index(f) for f in self._extras(r)]
             leaf_extra[r] = x[:, extras, :] if extras else None
             leaf_present[r] = x[:, -1, :] != -1  # presence flag is the last channel

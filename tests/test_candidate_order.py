@@ -1,0 +1,361 @@
+"""Role options ``order <column>`` and ``rank`` (``b: jets btag 4 order pt rank``), on the HH -> 4b example.
+
+    order <column>   the selected members are presented by decreasing <column>; the selection is unchanged
+    rank             extra input channel of the role: position in the selection order / (n - 1)
+
+Checked here:
+  * the grammar, its defaults (none of the two: the published loader and network) and its errors;
+  * loader: same members with and without ``order``, slots in decreasing pT, absent slots last, ``rank`` =
+    position in the b-tag ordering / 3 and attached to its jet; the ``other`` role is untouched;
+  * network: ``rank`` is one more input of the b embedding only (not of the context objects);
+  * permutation invariance of the candidates. With the dijet level exchange symmetric (``output``; the
+    quadjet level is ``input``-symmetric by default) the logits do not depend on the order of the four
+    candidates, with or without ``rank`` -- except through ``reflect_eta``, which flips every eta by the
+    sign of slot 0 of the first role: a permutation that brings a jet of the opposite eta sign to slot 0
+    mirrors the event, and the network is not mirror symmetric. The ordered dijet level is not invariant.
+"""
+
+from __future__ import annotations
+
+import copy
+import itertools
+import math
+import sys
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pytest
+import torch
+import yaml
+
+from corenet.data.h5 import H5Dataset
+from corenet.models.config import ConfigError, parse_config
+from corenet.models.network import CoReNet
+
+repo = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(repo / "tests"))
+CFG = repo / "examples" / "hh4b" / "hh4b.yaml"
+PERMS = [list(p) for p in itertools.permutations(range(4))]
+
+# run -> (b role line, dijet = leaves pair symmetry); the quadjet level keeps its default (input)
+RUNS = {
+    "V1": ("jets btag 4", "output"),
+    "A": ("jets btag 4 order pt", "output"),
+    "B": ("jets btag 4 order pt rank", "output"),
+    "C": ("jets btag 4 order pt", "ordered"),
+}
+
+
+def cfg_of(b="jets btag 4", leaves=None, reflect_eta=None):
+    cfg = yaml.safe_load(CFG.read_text())
+    cfg["objects"]["b"] = b
+    if leaves is not None:
+        cfg["training"]["pair_symmetry"] = {"leaves": leaves}
+    if reflect_eta is not None:
+        cfg["training"]["reflect_eta"] = reflect_eta
+    return cfg
+
+
+def spec_of(run, reflect_eta=None):
+    return parse_config(cfg_of(*RUNS[run], reflect_eta=reflect_eta))
+
+
+# ----------------------------------------------------------------------------------- configuration
+def test_grammar_and_defaults():
+    r = parse_config(cfg_of()).roles["b"]
+    assert (r.order, r.rank, r.columns) == (None, False, ("btag", "pt"))
+    spec = parse_config(cfg_of("jets btag 4 order pt rank"))
+    r = spec.roles["b"]
+    assert (r.selector, r.n, r.ascending, r.order, r.rank) == (
+        "btag",
+        4,
+        False,
+        "pt",
+        True,
+    )
+    assert spec.features_of("b") == ["pt", "eta", "phi", "mass", "rank"]
+    assert spec.features_of("other") == ["pt", "eta", "phi", "mass"]  # the role only
+    r = parse_config(cfg_of("jets btag 4 lowest order mass")).roles["b"]
+    assert (r.ascending, r.order, r.rank, r.columns) == (
+        True,
+        "mass",
+        False,
+        ("btag", "pt", "mass"),
+    )
+    assert parse_config(cfg_of("jets btag 4 rank")).roles["b"].order is None
+    for bad in (
+        "jets btag 4 rank order pt",
+        "jets btag 4 order",
+        "jets btag 4 order pt lowest",
+    ):
+        with pytest.raises(ConfigError, match=r"objects\.b"):
+            parse_config(cfg_of(bad))
+    cfg = cfg_of()
+    for bad in ("jets rest 8 rank", "jets rest 8 order pt"):
+        cfg["objects"]["other"] = bad
+        with pytest.raises(ConfigError, match="rest"):
+            parse_config(cfg)
+    cfg = cfg_of("jets btag 4 rank")
+    cfg["objects"]["jets"]["features"] = ["pt", "eta", "phi", "mass", "rank"]
+    with pytest.raises(ConfigError, match="already has"):
+        parse_config(cfg)
+
+
+# ----------------------------------------------------------------------------------- the loader
+@pytest.fixture(scope="module")
+def sample(tmp_path_factory):
+    """Synthetic hh4b file (4-8 jets, 0/1 btag); the first 40 events cut down to 2 or 3 jets."""
+    from synthetic import write_synthetic
+
+    path = write_synthetic(tmp_path_factory.mktemp("order") / "s.h5", "hh4b", n=600)
+    with h5py.File(path, "r+") as f:
+        mask = f["INPUTS/Source/MASK"][...]
+        mask[:20, 2:] = False
+        mask[20:40, 3:] = False
+        f["INPUTS/Source/MASK"][...] = mask
+    with h5py.File(path, "r") as f:
+        cols = {k: f[f"INPUTS/Source/{k}"][...] for k in ("MASK", "pt", "btag")}
+    return path, cols
+
+
+def test_loader_order_and_rank(sample):
+    path, cols = sample
+    ds = {k: H5Dataset(path, parse_config(cfg_of(v[0]))) for k, v in RUNS.items()}
+    ds["rank"] = H5Dataset(path, parse_config(cfg_of("jets btag 4 rank")))
+    ref, a, b = ds["V1"], ds["A"], ds["B"]
+    n = len(ref)
+    assert a.inputs["b"].shape == (n, 5, 4) and b.inputs["b"].shape == (n, 6, 4)
+    for d in ds.values():  # the other jets, the event scalars: untouched
+        assert torch.equal(d.inputs["other"], ref.inputs["other"])
+        assert torch.equal(d.inputs["event"], ref.inputs["event"])
+    assert torch.equal(ds["C"].inputs["b"], a.inputs["b"])
+    # rank without order: the published tensor plus the channel 0, 1/3, 2/3, 1 (-1 in an absent slot)
+    r = ds["rank"].inputs["b"]
+    assert torch.equal(r[:, [0, 1, 2, 3, 5]], ref.inputs["b"])
+    present = ref.inputs["b"][:, -1] > 0
+    expect = torch.where(present, torch.arange(4) / 3.0, torch.tensor(-1.0))
+    assert torch.equal(r[:, 4], expect.float())
+    assert (~present).any()  # the file has events with absent candidates
+    # B = A plus the rank channel
+    assert torch.equal(b.inputs["b"][:, [0, 1, 2, 3, 5]], a.inputs["b"])
+    for i in range(n):
+        jets = np.flatnonzero(cols["MASK"][i])
+        by_btag = sorted(jets, key=lambda j: (-cols["btag"][i, j], -cols["pt"][i, j]))[
+            :4
+        ]
+        k = len(by_btag)
+        assert ref.selected["b"][i].tolist() == by_btag + [-1] * (4 - k)
+        # same members, decreasing pT, absent slots last
+        by_pt = sorted(by_btag, key=lambda j: -cols["pt"][i, j])
+        assert a.selected["b"][i].tolist() == by_pt + [-1] * (4 - k), i
+        assert b.selected["b"][i].tolist() == a.selected["b"][i].tolist()
+        assert np.array_equal(a.inputs["b"][i, 0, :k].numpy(), cols["pt"][i, by_pt])
+        assert (a.inputs["b"][i, :, k:] == -1).all()
+        # rank = position in the b-tag ordering / 3, attached to its jet
+        rank = [by_btag.index(j) / 3 for j in by_pt] + [-1] * (4 - k)
+        assert np.allclose(b.inputs["b"][i, 4].numpy(), rank, atol=1e-7), i
+    # the two orders differ in a good fraction of the events (the test is not vacuous)
+    assert (a.selected["b"] != ref.selected["b"]).any(1).mean() > 0.3
+
+
+# ----------------------------------------------------------------------------------- the network
+def make_inputs(n=64, seed=0, rank=False):
+    """Random candidates in decreasing-pT slot order; with ``rank`` a random b-tag rank per jet."""
+    g = torch.Generator().manual_seed(seed)
+
+    def jets(k, extra=False):
+        pt = (
+            (30 + 120 * torch.rand(n, k, generator=g))
+            .sort(dim=1, descending=True)
+            .values
+        )
+        eta = 4.8 * torch.rand(n, k, generator=g) - 2.4
+        phi = math.tau * torch.rand(n, k, generator=g) - math.pi
+        m = 5 + 20 * torch.rand(n, k, generator=g)
+        chans = [pt, eta, phi, m]
+        if extra:
+            chans.append(torch.rand(n, k, generator=g).argsort(dim=1) / (k - 1))
+        return torch.stack([*chans, torch.ones(n, k)], dim=1)
+
+    event = torch.stack(
+        [torch.full((n,), 12.0), 200 + 400 * torch.rand(n, generator=g)], dim=1
+    )  # nSelJets, HT
+    return {"b": jets(4, rank), "other": jets(8), "event": event}
+
+
+def permuted(x, perm):
+    return {**x, "b": x["b"][:, :, perm]}
+
+
+def build(run, reflect_eta, warm=3):
+    """Network with frozen input statistics and non-trivial running statistics in every GBN."""
+    torch.manual_seed(0)
+    model = CoReNet(spec_of(run, reflect_eta), device="cpu")
+    x = make_inputs(rank=run == "B")
+    model.updateMeanStd(x)
+    model.initMeanStd()
+    model.train()
+    model.setGhostBatches(4)
+    with torch.no_grad():
+        for i in range(warm):
+            model(make_inputs(seed=100 + i, rank=run == "B"))
+    return model, x
+
+
+def test_rank_is_an_input_of_the_candidates_only():
+    v1, b = (CoReNet(spec_of(r), device="cpu") for r in ("V1", "B"))
+    assert (
+        v1._extras("b") == []
+        and b._extras("b") == ["rank"]
+        and b._extras("other") == []
+    )
+    assert (
+        v1.leaf_embed["b"].embed.features == 4 and b.leaf_embed["b"].embed.features == 5
+    )
+    assert (
+        b.context["HH"].embed.embed.features == 4
+    )  # the context objects carry no rank
+    d = {
+        k: v.numel() - v1.state_dict()[k].numel()
+        for k, v in b.state_dict().items()
+        if v.shape != v1.state_dict()[k].shape
+    }
+    assert list(b.state_dict()) == list(v1.state_dict())
+    assert all(k.startswith("leaf_embed.b.embed.") for k in d), d
+    n = {
+        r: sum(p.numel() for p in m.parameters() if p.requires_grad)
+        for r, m in (("V1", v1), ("B", b))
+    }
+    # one more input of the b embedding: d / 2 = 4 weights (phase-symmetric layer)
+    assert n["V1"] == 1444 and n["B"] == 1448 and sum(d.values()) >= 4, d
+    # the channel is used: changing it changes the output
+    model, x = build("B", reflect_eta=False)
+    model.eval()
+    y = {**x, "b": x["b"].clone()}
+    y["b"][:, 4] = 1 - y["b"][:, 4]
+    with torch.no_grad():
+        assert not torch.allclose(model(x)["logits"], model(y)["logits"], atol=1e-3)
+
+
+def test_rank_alone_on_the_default_network():
+    """``rank`` without ``order`` and without ``pair_symmetry``: the same state-dict keys as the default
+    network, one more input of the b embedding (d / 2 = 4 weights)."""
+    default, rank = (
+        CoReNet(parse_config(cfg_of(b)), device="cpu")
+        for b in ("jets btag 4", "jets btag 4 rank")
+    )
+    sd, sr = default.state_dict(), rank.state_dict()
+    assert list(sd) == list(sr)
+    changed = [k for k in sd if sd[k].shape != sr[k].shape]
+    assert changed and all(k.startswith("leaf_embed.b.embed.") for k in changed)
+    n = [
+        sum(p.numel() for p in m.parameters() if p.requires_grad)
+        for m in (default, rank)
+    ]
+    assert n == [1444, 1448]
+
+
+@pytest.mark.parametrize("run", ["A", "B"])
+def test_candidate_permutation_invariance(run):
+    """Dijet output-symmetric, quadjet input-symmetric, no eta reflection: the logits and the set of view
+    scores are the same for all 24 orders of the four candidates, in train mode (ghost batches, batch
+    statistics) and in eval mode."""
+    model, x = build(run, reflect_eta=False)
+    with torch.no_grad():
+        for mode in ("train", "eval"):
+            model.train(mode == "train")
+
+            def forward(
+                inp,
+            ):  # a copy, so that every forward starts from the same GBN state
+                return copy.deepcopy(model)(inp)
+
+            out = forward(x)
+            for perm in PERMS[1:]:
+                p = forward(permuted(x, perm))
+                assert torch.allclose(p["logits"], out["logits"], atol=1e-5), (
+                    mode,
+                    perm,
+                )
+                assert torch.allclose(
+                    p["views"]["HH"].sort(dim=1).values,
+                    out["views"]["HH"].sort(dim=1).values,
+                    atol=1e-5,
+                ), (mode, perm)
+
+
+@pytest.mark.parametrize("run", ["A", "B"])
+def test_reflect_eta_is_the_only_order_dependence(run):
+    """With ``reflect_eta`` (the default, and the setting of the trainings) every eta is multiplied by the
+    sign of eta of slot 0 of the b role. A permutation that keeps slot 0 changes nothing; one that brings
+    another jet to slot 0 leaves exactly the events unchanged whose new slot-0 jet has the same eta sign,
+    and mirrors the others, which changes their logits. (Eval mode: every event on its own.)"""
+    model, x = build(run, reflect_eta=True)
+    model.eval()
+    with torch.no_grad():
+        out = model(x)["logits"]
+        n_mirrored = 0
+        for perm in PERMS[1:]:
+            p = model(permuted(x, perm))["logits"]
+            same_sign = (x["b"][:, 1, perm[0]] < 0) == (x["b"][:, 1, 0] < 0)
+            assert torch.allclose(p[same_sign], out[same_sign], atol=1e-5), perm
+            if perm[0] == 0:
+                assert same_sign.all()
+            else:
+                diff = (p[~same_sign] - out[~same_sign]).abs().max(dim=1).values
+                assert (~same_sign).sum() > 10 and (diff > 1e-4).float().mean() > 0.9, (
+                    perm
+                )
+                n_mirrored += 1
+        assert n_mirrored == 18
+        # mirroring the event by hand reproduces the permuted output: nothing else depends on the order
+        flipped = {k: v.clone() for k, v in x.items()}
+        for k in ("b", "other"):
+            flipped[k][:, 1] = -flipped[k][:, 1]
+        perm = [1, 0, 2, 3]
+        assert torch.allclose(
+            model(permuted(flipped, perm))["logits"],
+            model(permuted(x, perm))["logits"],
+            atol=1e-5,
+        )
+
+
+def test_ordered_dijets_depend_on_the_candidate_order():
+    """Sensitivity guard: run C (ordered dijet level) fails the same check."""
+    model, x = build("C", reflect_eta=False)
+    with torch.no_grad():
+        for mode in ("train", "eval"):
+            model.train(mode == "train")
+            out = copy.deepcopy(model)(x)
+            for perm in PERMS[1:]:
+                p = copy.deepcopy(model)(permuted(x, perm))
+                assert not torch.allclose(p["logits"], out["logits"], atol=1e-3), (
+                    mode,
+                    perm,
+                )
+
+
+@pytest.mark.parametrize("reflect_eta", [False, True])
+def test_run_a_against_v1_through_the_loader(sample, reflect_eta):
+    """The same network (dijet output-symmetric) on the loader's tensors in b-tag order (V1) and in pT order
+    (A). Without ``reflect_eta`` the outputs agree for every event. With it they agree exactly for the events
+    whose leading-pT candidate and first b-tag-ordered candidate have the same eta sign."""
+    path, _ = sample
+    v1 = H5Dataset(path, spec_of("V1", reflect_eta))
+    a = H5Dataset(path, spec_of("A", reflect_eta))
+    torch.manual_seed(0)
+    model = CoReNet(spec_of("A", reflect_eta), device="cpu")
+    model.updateMeanStd(a.inputs)
+    model.initMeanStd()
+    model.eval()
+    with torch.no_grad():
+        ya, yv = model(a.inputs)["logits"], model(v1.inputs)["logits"]
+    same_sign = (a.inputs["b"][:, 1, 0] < 0) == (v1.inputs["b"][:, 1, 0] < 0)
+    assert torch.allclose(ya[same_sign], yv[same_sign], atol=1e-5)
+    if reflect_eta:
+        assert (~same_sign).float().mean() > 0.1
+        diff = (ya[~same_sign] - yv[~same_sign]).abs().max(dim=1).values
+        assert (diff > 1e-4).float().mean() > 0.9
+    else:
+        assert torch.allclose(ya, yv, atol=1e-5)

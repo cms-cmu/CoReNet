@@ -60,7 +60,13 @@ per-jet column of the collection's group in the input file (`btag`, `pt`, `mass`
 
 `rest` is the only reserved word; every other word in that position names a column. The column (and
 `pt`) is read from the input file for the selection only and need not be a feature; the network sees
-the `features`. Nothing else may follow `<n>` but `lowest`.
+the `features`. After `<n>` (and `lowest`) a line with a column may carry two more options, in this
+sequence; neither changes which jets are taken:
+
+| option | effect |
+|---|---|
+| `order <column>` | the `n` jets are given to the network by decreasing value of that column (`jets btag 4 order pt`: the four highest-`btag` jets, leading `pt` first) instead of in the order they were selected in |
+| `rank` | one more input for the jets of this line: the position of the jet in the order it was selected in (0 for the first), divided by `n` − 1, so a number from 0 to 1. With `order` it stays with its jet. It uses the ordering of the column only, never its value |
 
 Lines are filled in order and a jet is used by at most one line. An event with fewer jets than needed
 is kept; the missing ones are simply absent.
