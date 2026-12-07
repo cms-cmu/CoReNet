@@ -20,6 +20,7 @@ Changing one of these gives a different network: validate the file with `corenet
 | `kv_projection` | true | reduced-size projections when candidates are compared |
 | `phase_symmetric` | true | phase-symmetric layers |
 | `reflect_eta` | true | use the forward–backward symmetry of the detector |
+| `pair_symmetry` | `{leaves: ordered, composites: input}` | how a candidate reads two interchangeable decay products, set separately for a pair of `leaves` (the two b jets of a Higgs) and a pair of `composites` (the two Higgs bosons of HH): `ordered` reads them in the order of the candidate list (the result depends on which is first); `input` replaces them by the fixed combinations (a+b)/2 and \|a−b\|/2; `output` runs the layers that build the candidate for both orders with the same weights and averages the result. `input` and `output` are exactly symmetric under the exchange; `output` adds no parameters to `ordered`. A kind left out keeps its default |
 | `head_weights` | 1.0 each | weight in the loss of the extra score of every output after the first, e.g. `{ttbar: 1.0}` |
 
 ## Training settings: `trainer:` or `corenet-train` flags

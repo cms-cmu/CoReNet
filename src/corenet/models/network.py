@@ -236,6 +236,13 @@ class CoReNet(nn.Module):
                     3 if node in self.tops else 4
                 )  # node features: log pt, eta, log m (+ dphi to its parent)
                 self.node_embed[node] = _Embed(n_in, self.d, ps, node, device)
+                children_composite = all(c not in self.leaves for c in nt.children)
+                # two interchangeable children: ordered | input (sym / antisym) | output (both orders averaged)
+                pair = (
+                    tr.pair_symmetry["composites" if children_composite else "leaves"]
+                    if nt.symmetric_children and k == 2
+                    else "ordered"
+                )
                 groups = [
                     [p * k + j for j in range(k)] for p in range(nt.n)
                 ]  # per-slot child pixels
@@ -243,7 +250,8 @@ class CoReNet(nn.Module):
                     self.d,
                     groups,
                     phase_symmetric=ps,
-                    symmetric_pair=nt.symmetric_children and k == 2,
+                    symmetric_pair=pair == "input",
+                    symmetric_output=pair == "output",
                     device=device,
                     prefix=f"{node} ",
                     nLayers=2,
