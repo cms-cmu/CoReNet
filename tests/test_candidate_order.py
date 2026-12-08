@@ -1,12 +1,17 @@
-"""Role options ``order <column>`` and ``rank`` (``b: jets btag 4 order pt rank``), on the HH -> 4b example.
+"""Role options ``order <column>`` and ``rank <column>`` (``b: jets btag 4 order pt rank btag``), on the HH -> 4b
+example.
 
     order <column>   the selected members are presented by decreasing <column>; the selection is unchanged
-    rank             extra input channel of the role: position in the selection order / (n - 1)
+    rank <column>    extra input channel of the role: position of the member when the selected members are
+                     ranked by <column> (selection direction; ties: highest pT, then file order) / (n - 1)
 
 Checked here:
-  * the grammar, its defaults (none of the two: the published loader and network) and its errors;
+  * the grammar, its defaults (none of the two: the published loader and network) and its errors, among
+    them the bare ``rank`` without a column;
   * loader: same members with and without ``order``, slots in decreasing pT, absent slots last, ``rank`` =
-    position in the b-tag ordering / 3 and attached to its jet; the ``other`` role is untouched;
+    position in the b-tag ordering / 3 and attached to its jet; the ``other`` role is untouched; ``rank``
+    by another column than the selection's (ties, ``lowest``); with tied b tags and tied pT, ``rank btag``
+    is the position in the selection with and without ``order``; the validator names a missing rank column;
   * network: ``rank`` is one more input of the b embedding only (not of the context objects);
   * permutation invariance of the candidates. With the dijet level exchange symmetric (``output``; the
     quadjet level is ``input``-symmetric by default) the logits do not depend on the order of the four
@@ -42,7 +47,7 @@ PERMS = [list(p) for p in itertools.permutations(range(4))]
 RUNS = {
     "btag-output": ("jets btag 4", "output"),
     "pt-output": ("jets btag 4 order pt", "output"),
-    "pt-output-rank": ("jets btag 4 order pt rank", "output"),
+    "pt-output-rank": ("jets btag 4 order pt rank btag", "output"),
     "pt-ordered": ("jets btag 4 order pt", "ordered"),
 }
 
@@ -64,15 +69,15 @@ def spec_of(run, reflect_eta=None):
 # ----------------------------------------------------------------------------------- configuration
 def test_grammar_and_defaults():
     r = parse_config(cfg_of()).roles["b"]
-    assert (r.order, r.rank, r.columns) == (None, False, ("btag", "pt"))
-    spec = parse_config(cfg_of("jets btag 4 order pt rank"))
+    assert (r.order, r.rank, r.columns) == (None, None, ("btag", "pt"))
+    spec = parse_config(cfg_of("jets btag 4 order pt rank btag"))
     r = spec.roles["b"]
     assert (r.selector, r.n, r.ascending, r.order, r.rank) == (
         "btag",
         4,
         False,
         "pt",
-        True,
+        "btag",
     )
     assert spec.features_of("b") == ["pt", "eta", "phi", "mass", "rank"]
     assert spec.features_of("other") == ["pt", "eta", "phi", "mass"]  # the role only
@@ -80,23 +85,30 @@ def test_grammar_and_defaults():
     assert (r.ascending, r.order, r.rank, r.columns) == (
         True,
         "mass",
-        False,
+        None,
         ("btag", "pt", "mass"),
     )
-    assert parse_config(cfg_of("jets btag 4 rank")).roles["b"].order is None
+    assert parse_config(cfg_of("jets btag 4 rank btag")).roles["b"].order is None
+    r = parse_config(cfg_of("jets btag 4 rank qgl")).roles["b"]
+    assert (r.rank, r.columns) == ("qgl", ("btag", "pt", "qgl"))
+    for bare in ("jets btag 4 rank", "jets btag 4 order pt rank"):
+        with pytest.raises(
+            ConfigError, match=r"'rank' needs its column, 'rank <column>'"
+        ):
+            parse_config(cfg_of(bare))
     for bad in (
-        "jets btag 4 rank order pt",
+        "jets btag 4 rank btag order pt",
         "jets btag 4 order",
         "jets btag 4 order pt lowest",
     ):
         with pytest.raises(ConfigError, match=r"objects\.b"):
             parse_config(cfg_of(bad))
     cfg = cfg_of()
-    for bad in ("jets rest 8 rank", "jets rest 8 order pt"):
+    for bad in ("jets rest 8 rank btag", "jets rest 8 order pt"):
         cfg["objects"]["other"] = bad
         with pytest.raises(ConfigError, match="rest"):
             parse_config(cfg)
-    cfg = cfg_of("jets btag 4 rank")
+    cfg = cfg_of("jets btag 4 rank btag")
     cfg["objects"]["jets"]["features"] = ["pt", "eta", "phi", "mass", "rank"]
     with pytest.raises(ConfigError, match="already has"):
         parse_config(cfg)
@@ -122,7 +134,7 @@ def sample(tmp_path_factory):
 def test_loader_order_and_rank(sample):
     path, cols = sample
     ds = {k: H5Dataset(path, parse_config(cfg_of(v[0]))) for k, v in RUNS.items()}
-    ds["rank"] = H5Dataset(path, parse_config(cfg_of("jets btag 4 rank")))
+    ds["rank"] = H5Dataset(path, parse_config(cfg_of("jets btag 4 rank btag")))
     ref, a, b = ds["btag-output"], ds["pt-output"], ds["pt-output-rank"]
     n = len(ref)
     assert a.inputs["b"].shape == (n, 5, 4) and b.inputs["b"].shape == (n, 6, 4)
@@ -130,7 +142,8 @@ def test_loader_order_and_rank(sample):
         assert torch.equal(d.inputs["other"], ref.inputs["other"])
         assert torch.equal(d.inputs["event"], ref.inputs["event"])
     assert torch.equal(ds["pt-ordered"].inputs["b"], a.inputs["b"])
-    # rank without order: the published tensor plus the channel 0, 1/3, 2/3, 1 (-1 in an absent slot)
+    # rank by the selection column, without order: the published tensor plus the channel 0, 1/3, 2/3, 1
+    # (-1 in an absent slot)
     r = ds["rank"].inputs["b"]
     assert torch.equal(r[:, [0, 1, 2, 3, 5]], ref.inputs["b"])
     present = ref.inputs["b"][:, -1] > 0
@@ -157,6 +170,84 @@ def test_loader_order_and_rank(sample):
         assert np.allclose(b.inputs["b"][i, 4].numpy(), rank, atol=1e-7), i
     # the two orders differ in a good fraction of the events (the test is not vacuous)
     assert (a.selected["b"] != ref.selected["b"]).any(1).mean() > 0.3
+
+
+@pytest.mark.parametrize(
+    "line,col,lowest",
+    [
+        ("jets btag 4 rank pt", "pt", False),
+        ("jets btag 4 lowest rank pt", "pt", True),
+        ("jets pt 4 rank btag", "btag", False),  # 0/1 values: many ties
+    ],
+)
+def test_rank_by_another_column(sample, line, col, lowest):
+    """Position of each selected jet when the selected jets are ranked by ``col`` (highest first, lowest
+    first with ``lowest``; ties: highest pT, then file order), / 3; the values of ``col`` are not an input."""
+    path, cols = sample
+    ds = H5Dataset(path, parse_config(cfg_of(line)))
+    x = ds.inputs["b"]
+    assert x.shape[1] == 6  # pt, eta, phi, mass, rank, presence
+    sign = 1 if lowest else -1
+    ties = 0
+    for i in range(len(ds)):
+        sel = [j for j in ds.selected["b"][i].tolist() if j >= 0]
+        by = sorted(
+            range(len(sel)),
+            key=lambda s: (sign * cols[col][i, sel[s]], -cols["pt"][i, sel[s]], sel[s]),
+        )
+        ties += len({cols[col][i, j] for j in sel}) < len(sel)
+        expect = [by.index(s) / 3 for s in range(len(sel))] + [-1] * (4 - len(sel))
+        assert x[i, 4].tolist() == pytest.approx(expect, abs=1e-7), i
+    assert col != "btag" or ties > 100  # the tie rule is exercised
+
+
+def test_rank_of_the_selection_column_with_ties(sample, tmp_path):
+    """``rank btag`` on a line selecting by ``btag`` is the position in the selection (the former bare
+    ``rank``) in every event, with and without ``order pt``, also when b tags and pT are tied: the ties
+    are broken as in the selection (highest pT, then file order)."""
+    src, _ = sample
+    path = tmp_path / "ties.h5"
+    path.write_bytes(src.read_bytes())
+    with h5py.File(path, "r+") as f:
+        pt, btag = f["INPUTS/Source/pt"][...], f["INPUTS/Source/btag"][...]
+        pt[40:200, 1], btag[40:200, 1] = (
+            pt[40:200, 0],
+            btag[40:200, 0],
+        )  # jets 0 and 1: same pT and b tag
+        btag[200:300, :] = 1.0  # every jet tagged
+        f["INPUTS/Source/pt"][...], f["INPUTS/Source/btag"][...] = pt, btag
+    plain = H5Dataset(path, parse_config(cfg_of("jets btag 4")))
+    present = plain.inputs["b"][:, -1] > 0
+    for line in ("jets btag 4 rank btag", "jets btag 4 order pt rank btag"):
+        ds = H5Dataset(path, parse_config(cfg_of(line)))
+        pos = {  # position in the selection of every selected jet
+            (i, j): s / 3
+            for i, row in enumerate(plain.selected["b"].tolist())
+            for s, j in enumerate(row)
+        }
+        expect = [
+            [pos[i, j] if j >= 0 else -1.0 for j in row]
+            for i, row in enumerate(ds.selected["b"].tolist())
+        ]
+        assert torch.equal(
+            ds.inputs["b"][:, 4], torch.tensor(expect, dtype=torch.float32)
+        ), line
+    assert torch.equal(
+        H5Dataset(path, parse_config(cfg_of("jets btag 4 rank btag"))).inputs["b"][
+            :, 4
+        ],
+        torch.where(present, torch.arange(4) / 3.0, torch.tensor(-1.0)).float(),
+    )
+
+
+def test_validator_names_a_missing_rank_column(sample, tmp_path):
+    from corenet import validate
+
+    path, _ = sample
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(yaml.safe_dump(cfg_of("jets btag 4 rank qgl")))
+    errors = validate.validate(cfg, path).errors
+    assert any("INPUTS/Source/qgl" in e and "not found" in e for e in errors), errors
 
 
 # ----------------------------------------------------------------------------------- the network
@@ -249,7 +340,7 @@ def test_rank_alone_on_the_default_network():
     network, one more input of the b embedding (d / 2 = 4 weights)."""
     default, rank = (
         CoReNet(parse_config(cfg_of(b)), device="cpu")
-        for b in ("jets btag 4", "jets btag 4 rank")
+        for b in ("jets btag 4", "jets btag 4 rank btag")
     )
     sd, sr = default.state_dict(), rank.state_dict()
     assert list(sd) == list(sr)

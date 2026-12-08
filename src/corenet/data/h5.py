@@ -40,14 +40,16 @@ Selectors, applied to the collection's present members in configuration order:
                         "pt" (default) or "selector", which continues the ordering of the preceding role on
                         the same collection.
 
-An explicit selector line may end with ``order <column>`` and / or ``rank`` (in this sequence). Neither
-changes which members are selected:
+An explicit selector line may end with ``order <column>`` and / or ``rank <column>`` (in this sequence).
+Neither changes which members are selected:
 
     order <column>      the n selected members fill the slots by decreasing <column> (ties: in selection
                         order, absent slots last) instead of in selection order
-    rank                one more channel after the collection's features: the position of the member in the
-                        selection order (0 = first selected) divided by n - 1, so 0 .. 1 (0 for n = 1); -1
-                        in an absent slot. With ``order`` it moves with the member.
+    rank <column>       one more channel after the collection's features: the position of the member when the
+                        n selected members are ranked by <column>, in the direction of the selection (highest
+                        first; lowest first with ``lowest``; ties: highest pT, then file order), divided by n - 1, so
+                        0 .. 1 (0 for n = 1); -1 in an absent slot. With ``order`` it moves with the member.
+                        With the selection's own column it is the position in the selection.
 
 ``nSelJets`` and ``HT`` are always computed from the first collection with ``max > 1`` (number of
 present members and scalar sum of their pT); every other event scalar is read from ``EVENT/<name>``.
@@ -402,17 +404,26 @@ class H5Dataset(Dataset):
         rows = np.arange(len(present))[:, None]
         for j in range(role.n):  # mark the chosen members as consumed
             taken[rows[:, 0], idx[:, j]] |= valid[:, j]
-        # position in the selection order, scaled to [0, 1]
-        rank = np.broadcast_to(
-            np.arange(role.n, dtype=np.float32) / max(role.n - 1, 1), idx.shape
-        )
+        extra = []
+        if (
+            role.rank is not None
+        ):  # position by the ``rank`` column, ties as in the selection, in [0, 1]
+            v = feats[role.rank][rows, idx]
+            by = np.lexsort(
+                (idx, -feats["pt"][rows, idx], v if role.ascending else -v, ~valid),
+                axis=1,
+            )
+            pos = np.empty_like(by)
+            pos[rows, by] = np.arange(role.n)
+            extra.append(pos.astype(np.float32) / max(role.n - 1, 1))
         if (
             role.order is not None
         ):  # same members, presented by decreasing ``order`` column
             slot = np.lexsort((-feats[role.order][rows, idx], ~valid), axis=1)  # stable
-            idx, valid, rank = idx[rows, slot], valid[rows, slot], rank[rows, slot]
+            idx, valid = idx[rows, slot], valid[rows, slot]
+            extra = [e[rows, slot] for e in extra]
         self.selected[role.name] = np.where(valid, idx, -1).astype(np.int64)
-        return self._stack(coll, feats, idx, valid, extra=[rank] if role.rank else None)
+        return self._stack(coll, feats, idx, valid, extra=extra)
 
     @staticmethod
     def _stack(

@@ -143,8 +143,8 @@ def check_config(path, report: Report) -> NetworkSpec | None:
             f"(reads {', '.join(r.columns)} for the selection)"
             + (f", presented by decreasing `{r.order}`" if r.order else "")
             + (
-                ", with the extra input `rank` (position in the selection order)"
-                if r.rank
+                f", with the extra input `rank` (position when ranked by `{r.rank}`)"
+                if r.rank is not None
                 else ""
             ),
         )

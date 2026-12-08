@@ -94,15 +94,19 @@ is the same file with every network and training setting written out ([Options.m
 `examples/hh4b/hh4b_btag_index.yaml` is the same file with two lines changed:
 
 ```yaml
-  b:     jets btag 4 order pt rank
+  b:     jets btag 4 order pt rank btag
 training:
   pair_symmetry: {leaves: output, composites: input}
 ```
 
-* `b: jets btag 4 order pt rank`: the same four jets as `jets btag 4`. `order pt` gives them to the
-  network leading pT first instead of tagged jets first. `rank` adds one input per jet: its position
+* `b: jets btag 4 order pt rank btag`: the same four jets as `jets btag 4`. `order pt` gives them to the
+  network leading pT first instead of tagged jets first. `rank btag` adds one input per jet: its position
   in the b-tag ordering (0 for the first jet taken, 3 for the last) divided by 3. The network sees this
-  position, not the b tag itself; the `other` jets do not get it.
+  position, not the b tag itself; the `other` jets do not get it. In the example files the b tag is a
+  0/1 flag (in `hh4b_small.h5` 3.9 % of the events have four or more tagged jets and 81 % fewer than
+  three), so most positions are set by the tie rule: tagged jets first, then untagged jets, each group
+  by decreasing pT. From this input the network learns which of the four candidates are tagged and the
+  pT order within the tagged and within the untagged jets.
 * `pair_symmetry: {leaves: output, composites: input}`: each Higgs candidate is computed for both
   orders of its two jets and the two results are averaged, so it does not depend on which jet comes
   first ([Options.md](./Options.md)).
@@ -215,7 +219,7 @@ their own curves.
 |---|---|---|
 | the width of the network | `training: features` | `features: 16` |
 | how the 4 b jets are chosen | the `b` line in `objects` | `b: jets pt 4` (the 4 leading jets, b tag ignored) |
-| the order of the 4 b jets, the b-tag index as an input | the `b` line in `objects` | `b: jets btag 4 order pt rank` ([EventInfo.md](./EventInfo.md)) |
+| the order of the 4 b jets, the b-tag index as an input | the `b` line in `objects` | `b: jets btag 4 order pt rank btag` ([EventInfo.md](./EventInfo.md)) |
 | how many other jets the Higgs candidates see | the `other` line in `objects` | `other: jets rest 4` |
 | epochs, learning rate, decay | `--epochs`, `--lr`, `--lr-milestones`, `--lr-gamma`, `--freeze-epoch`, or the `trainer:` section | `--epochs 30 --lr-milestones 25 26 27 28 29 --freeze-epoch 25` |
 | batch size | `--batch-size-init` or `trainer: batch_size_init` | |
