@@ -39,9 +39,8 @@ from .combinatorics import ResNetBlock, build_hypothesis_table
 from .config import KINEMATIC, ConfigError, NetworkSpec
 from .fourvectors import NonLU, PxPyPzE, addFourVectors, diObjectMass
 
-MASKED_LOGIT = (
-    -1e4
-)  # selector logit of an absent view (finite, so an all-absent event stays finite)
+# selector logit of an absent view (finite, so an all-absent event stays finite)
+MASKED_LOGIT = -1e4
 
 
 # ------------------------------------------------------------------------------- small helpers
@@ -124,12 +123,10 @@ class _Context(nn.Module):
 
     def __init__(self, d, heads, phase_symmetric, gate, kv, device, n_extra=0):
         super().__init__()
-        self.embed = _Embed(
-            4 + n_extra, d, phase_symmetric, "attention jet", device
-        )  # log pt, eta, log m, flag (+ the context role's extra features)
-        self.pair = _Embed(
-            3, d, phase_symmetric, "M(a,b), dPhi(a,b)", device
-        )  # log(1+M), dphi, pair-type flag
+        # log pt, eta, log m, flag (+ the context role's extra features)
+        self.embed = _Embed(4 + n_extra, d, phase_symmetric, "attention jet", device)
+        # log(1+M), dphi, pair-type flag
+        self.pair = _Embed(3, d, phase_symmetric, "M(a,b), dPhi(a,b)", device)
         kw = dict(
             heads=heads,
             phase_symmetric=phase_symmetric,
@@ -232,9 +229,8 @@ class CoReNet(nn.Module):
                     continue
                 nt = T.nodes[node]  # candidate table of this node
                 k = len(nt.children)  # decay products per candidate
-                n_in = (
-                    3 if node in self.tops else 4
-                )  # node features: log pt, eta, log m (+ dphi to its parent)
+                # node features: log pt, eta, log m (+ dphi to its parent)
+                n_in = 3 if node in self.tops else 4
                 self.node_embed[node] = _Embed(n_in, self.d, ps, node, device)
                 children_composite = all(c not in self.leaves for c in nt.children)
                 # two interchangeable children: ordered | input (sym / antisym) | output (both orders averaged)
@@ -243,9 +239,8 @@ class CoReNet(nn.Module):
                     if nt.symmetric_children and k == 2
                     else "ordered"
                 )
-                groups = [
-                    [p * k + j for j in range(k)] for p in range(nt.n)
-                ]  # per-slot child pixels
+                # per-slot child pixels
+                groups = [[p * k + j for j in range(k)] for p in range(nt.n)]
                 self.resnet[node] = ResNetBlock(
                     self.d,
                     groups,
@@ -279,21 +274,17 @@ class CoReNet(nn.Module):
         # entry is 1): it is registered as a fixed pairwise MERGE of query, partner and pair features.
         self.attention = nn.ModuleDict()
         self.merge = nn.ModuleDict()
-        self.attention_pair = (
-            nn.ModuleDict()
-        )  # (log(1+M), dR, dphi) embedder, both kinds
+        # (log(1+M), dR, dphi) embedder, both kinds
+        self.attention_pair = nn.ModuleDict()
         self.attention_nodes: dict[str, tuple[str, str]] = {}
         self.merge_nodes: dict[str, tuple[str, str]] = {}
         for a in spec.attention:
-            q, k = (
-                self.canonical[a.query],
-                self.canonical[a.keys],
-            )  # query node and keys node of the edge
+            # query node and keys node of the edge
+            q, k = (self.canonical[a.query], self.canonical[a.keys])
             key = f"{a.query}>{a.keys}"
             cq, ck = self._candidates(q), self._candidates(k)
-            if (
-                q == k
-            ):  # self-attention: the views of one node share members by construction -> mask the diagonal only
+            # self-attention: the views of one node share members by construction -> mask the diagonal only
+            if q == k:
                 same = torch.eye(len(cq), dtype=torch.bool)
             else:  # a query candidate never attends to a key candidate sharing a member
                 same = torch.tensor(
@@ -412,12 +403,10 @@ class CoReNet(nn.Module):
         return sorted(nodes, key=dep)
 
     def _extras(self, role):
-        feats = self.spec.features_of(
-            role
-        )  # the collection's features (+ rank of a role declared with it)
-        return [
-            f for f in feats if f not in KINEMATIC
-        ]  # every non-kinematic feature is an input
+        # the collection's features (+ rank of a role declared with it)
+        feats = self.spec.features_of(role)
+        # every non-kinematic feature is an input
+        return [f for f in feats if f not in KINEMATIC]
 
     def _kinematic_channels(self, role):
         feats = self.spec.features_of(role)
@@ -797,10 +786,8 @@ class CoReNet(nn.Module):
                 xx = NonLU(xx)
                 if node in self.tops:
                     xx = self.resnet[node](x, xx, x0, xx0)
-                    pixels[node], pixels0[node] = (
-                        xx,
-                        xx,
-                    )  # a top has no residual; keep a usable q0
+                    # a top has no residual; keep a usable q0
+                    pixels[node], pixels0[node] = (xx, xx)
                 else:
                     xx, xx0 = self.resnet[node](x, xx, x0, xx0)
                     pixels[node], pixels0[node] = xx, xx0
@@ -869,9 +856,8 @@ class CoReNet(nn.Module):
         has = partner >= 0
         j = partner.clamp(min=0)
         kj = kpix[:, :, j]  # (n,d,Pq) partner pixels
-        pair = qv[
-            :, :, torch.arange(q.shape[2], device=q.device), j
-        ]  # (n,d,Pq) pair embedding (i, j)
+        # (n,d,Pq) pair embedding (i, j)
+        pair = qv[:, :, torch.arange(q.shape[2], device=q.device), j]
         x = torch.stack([q, kj, pair], dim=3).reshape(n, self.d, 3 * q.shape[2])
         delta = self.merge[key](x)  # (n,d,Pq)
         valid = has.view(1, 1, -1) & ~mask[

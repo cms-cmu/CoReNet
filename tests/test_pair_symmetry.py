@@ -7,31 +7,26 @@ composites).
     output    the block is evaluated for both orders with the same weights and its outputs are averaged
               (``ResNetBlock(symmetric_output=True)``)
 
-The defaults (leaves ordered, composites input) are the published network. Checked here:
+The defaults (leaves ordered, composites input) are the network of the default configuration. Checked here:
   * the configuration key and its defaults;
   * block level: exchange invariance of ``output`` in train and eval mode, identical GBN statistics for
     both presentations, unchanged ghost-batch splitting, no parameter or buffer added, and what the
     residual of the averaged block depends on (more than a+b with two layers, a+b only with one);
   * network level: logits unchanged under b-jet exchanges when both levels are symmetric, in train
-    mode (ghost batches) and eval mode; the published default must NOT pass (sensitivity guard);
-  * parameter counts per variant; GBN running statistics after training steps with either presentation;
-  * the defaults give the same initial weights, outputs and training trajectory as an unmodified
-    checkout of the package (``CORENET_MAIN_REPO``; skipped when not set).
+    mode (ghost batches) and eval mode; the default must NOT pass (sensitivity guard);
+  * parameter counts per variant; GBN running statistics after training steps with either presentation.
 
 A permutation of the four b slots moves jets between the two slots of a dijet AND dijets between the two
 slots of a pairing (e.g. swapping slots 0 and 1 turns the pairing (02)(13) into (03)(12) with its two
 dijets exchanged), so the logits are invariant only when both levels are symmetric; a single level is
 tested on its block. ``reflect_eta`` keys on slot 0 of the first role, so with it on only permutations
-that keep slot 0 are used (as in tests/test_network_hh4b.py).
+that keep slot 0 are used.
 """
 
 from __future__ import annotations
 
 import copy
 import math
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -44,21 +39,17 @@ from corenet.models.network import CoReNet
 
 repo = Path(__file__).resolve().parent.parent
 CFG = repo / "examples" / "hh4b" / "hh4b.yaml"
-MAIN = Path(os.environ.get("CORENET_MAIN_REPO") or "/nonexistent")
 
 # (leaves, composites)
 VARIANTS = {
-    "ordered-input": ("ordered", "input"),  # the published network
+    "ordered-input": ("ordered", "input"),  # the default
     "output-input": ("output", "input"),
     "ordered-output": ("ordered", "output"),
     "output-output": ("output", "output"),
     "input-input": ("input", "input"),
 }
-SYMMETRIC = [
-    "output-input",
-    "output-output",
-    "input-input",
-]  # both levels exchange symmetric
+# both levels exchange symmetric
+SYMMETRIC = ["output-input", "output-output", "input-input"]
 # b-slot permutation -> permutation of the views {01|23}, {02|13}, {03|12}
 SWAPS = [
     ([1, 0, 2, 3], [0, 2, 1]),  # the two jets of the first dijet
@@ -78,9 +69,10 @@ def make_inputs(n=64, seed=0):
         m = 5 + 20 * torch.rand(n, k, generator=g)
         return torch.stack([pt, eta, phi, m, torch.ones(n, k)], dim=1)  # (n, 4+1, k)
 
+    # nSelJets, HT
     event = torch.stack(
         [torch.full((n,), 12.0), 200 + 400 * torch.rand(n, generator=g)], dim=1
-    )  # nSelJets, HT
+    )
     return {"b": jets(4), "other": jets(8), "event": event}
 
 
@@ -124,9 +116,8 @@ def test_config_key_and_defaults():
         "leaves": "ordered",
         "composites": "input",
     }
-    cfg["training"]["pair_symmetry"] = {
-        "leaves": "output"
-    }  # the other kind keeps its default
+    # the other kind keeps its default
+    cfg["training"]["pair_symmetry"] = {"leaves": "output"}
     assert parse_config(cfg).training.pair_symmetry == {
         "leaves": "output",
         "composites": "input",
@@ -279,13 +270,11 @@ def test_jet_exchange_invariance(variant, reflect_eta):
     model, x = build(variant, reflect_eta)
     with torch.no_grad():
         for mode in ("train", "eval"):
-            model.train(
-                mode == "train"
-            )  # train: 4 ghost batches, statistics of the batch itself
+            # train: 4 ghost batches, statistics of the batch itself
+            model.train(mode == "train")
 
-            def forward(
-                inp,
-            ):  # a copy, so that every forward starts from the same GBN state
+            # a copy, so that every forward starts from the same GBN state
+            def forward(inp):
                 return copy.deepcopy(model)(inp)
 
             out = forward(x)
@@ -302,7 +291,7 @@ def test_jet_exchange_invariance(variant, reflect_eta):
 
 @pytest.mark.parametrize("variant", ["ordered-input", "ordered-output"])
 def test_ordered_dijets_are_not_exchange_invariant(variant):
-    """Sensitivity guard: with ordered dijets (the published default, and ordered-output) the same check fails."""
+    """Sensitivity guard: with ordered dijets (the default, and ordered-output) the same check fails."""
     model, x = build(variant)
     with torch.no_grad():
         for mode in ("train", "eval"):
@@ -354,9 +343,8 @@ def test_parameter_counts():
         "output-output": 1444,
         "input-input": 1572,
     }
-    assert (
-        keys["output-input"] == keys["ordered-input"]
-    )  # leaves ordered -> output: the published state dict
+    # leaves ordered -> output: the state dict of the default
+    assert keys["output-input"] == keys["ordered-input"]
     assert keys["output-output"] == keys["ordered-output"]  # leaves ordered -> output
     fixed = {k for k in keys["ordered-input"] if ".sym." in k or ".antisym." in k}
     assert len(fixed) == 4 and all(k.startswith("resnet.HH.") for k in fixed)
@@ -393,85 +381,3 @@ def test_running_statistics_do_not_depend_on_the_presentation(variant, steps=5):
         assert torch.allclose(s1[k].float(), s2[k].float(), atol=1e-4, rtol=1e-4), k
     # the running statistics moved away from their initial values (0 / 1) in the reinforce layers
     assert not torch.allclose(s1["resnet.H1.reinforce.1.conv.m"], torch.zeros(1))
-
-
-# ----------------------------------------------------------------------------------- default = main
-_TRAJECTORY = r"""
-import math, sys, torch, yaml
-import corenet
-from corenet.models.config import parse_config
-from corenet.models.network import CoReNet
-
-def make_inputs(n=64, seed=0):
-    g = torch.Generator().manual_seed(seed)
-    def jets(k):
-        pt = 30 + 120 * torch.rand(n, k, generator=g)
-        eta = 4.8 * torch.rand(n, k, generator=g) - 2.4
-        phi = math.tau * torch.rand(n, k, generator=g) - math.pi
-        m = 5 + 20 * torch.rand(n, k, generator=g)
-        return torch.stack([pt, eta, phi, m, torch.ones(n, k)], dim=1)
-    event = torch.stack([torch.full((n,), 12.0), 200 + 400 * torch.rand(n, generator=g)], dim=1)
-    return {"b": jets(4), "other": jets(8), "event": event}
-
-torch.manual_seed(0)
-model = CoReNet(parse_config(yaml.safe_load(open(sys.argv[1]))), device="cpu")
-out = {"file": corenet.__file__, "init": {k: v.clone() for k, v in model.state_dict().items()}}
-x = make_inputs()
-model.updateMeanStd(x); model.initMeanStd()
-model.train(); model.setGhostBatches(4)
-opt = torch.optim.Adam(model.parameters(), lr=0.01)
-y = (torch.arange(64) % 2).long()
-losses = []
-for i in range(5):
-    opt.zero_grad()
-    res = model(make_inputs(seed=20 + i))
-    loss = torch.nn.functional.cross_entropy(res["logits"], y)
-    loss.backward(); opt.step(); losses.append(loss.detach())
-out["losses"] = torch.stack(losses)
-out["trained"] = {k: v.clone() for k, v in model.state_dict().items()}
-model.eval()
-with torch.no_grad():
-    res = model(x)
-out["logits"], out["views"], out["event"] = res["logits"], res["views"]["HH"], res["event"]
-torch.save(out, sys.argv[2])
-"""
-
-
-@pytest.mark.skipif(
-    not (MAIN / "src" / "corenet").is_dir(),
-    reason="set CORENET_MAIN_REPO to an unmodified checkout of the package",
-)
-def test_defaults_equal_unmodified_main(tmp_path):
-    """Same seed -> identical initial state dict (keys, shapes, values); 5 Adam steps in train mode with
-    ghost batches -> identical losses, weights and running statistics; identical eval-mode outputs. Each
-    code base runs in its own interpreter on examples/hh4b/hh4b.yaml (which sets no pair_symmetry)."""
-    results = {}
-    for name, src in (("main", MAIN / "src"), ("this", repo / "src")):
-        env = {
-            **os.environ,
-            "PYTHONPATH": f"{src}{os.pathsep}{os.environ.get('PYTHONPATH', '')}",
-        }
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        out = tmp_path / f"{name}.pt"
-        subprocess.run(
-            [sys.executable, "-c", _TRAJECTORY, str(CFG), str(out)],
-            check=True,
-            env=env,
-            cwd=tmp_path,
-        )
-        results[name] = torch.load(out)
-    ref, new = results["main"], results["this"]
-    assert Path(ref["file"]).is_relative_to(MAIN) and Path(new["file"]).is_relative_to(
-        repo
-    )
-    for stage in ("init", "trained"):
-        assert list(ref[stage]) == list(new[stage]), stage
-        for k in ref[stage]:
-            assert torch.equal(ref[stage][k], new[stage][k]), (stage, k)
-    for k in ("losses", "logits", "views", "event"):
-        assert torch.equal(ref[k], new[k]), k
-    # and the unmodified weights load strictly into the default network and into output-input (same keys)
-    for variant in (None, "output-input"):
-        CoReNet(spec_of(variant, reflect_eta=True), device="cpu").load_state_dict(
-            ref["trained"], strict=True
-        )

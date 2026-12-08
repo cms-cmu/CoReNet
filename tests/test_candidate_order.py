@@ -6,7 +6,7 @@ example.
                      ranked by <column> (selection direction; ties: highest pT, then file order) / (n - 1)
 
 Checked here:
-  * the grammar, its defaults (none of the two: the published loader and network) and its errors, among
+  * the grammar, its defaults (none of the two: the default loader and network) and its errors, among
     them the bare ``rank`` without a column;
   * loader: same members with and without ``order``, slots in decreasing pT, absent slots last, ``rank`` =
     position in the b-tag ordering / 3 and attached to its jet; the ``other`` role is untouched; ``rank``
@@ -25,7 +25,6 @@ from __future__ import annotations
 import copy
 import itertools
 import math
-import sys
 from pathlib import Path
 
 import h5py
@@ -39,7 +38,6 @@ from corenet.models.config import ConfigError, parse_config
 from corenet.models.network import CoReNet
 
 repo = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(repo / "tests"))
 CFG = repo / "examples" / "hh4b" / "hh4b.yaml"
 PERMS = [list(p) for p in itertools.permutations(range(4))]
 
@@ -142,7 +140,7 @@ def test_loader_order_and_rank(sample):
         assert torch.equal(d.inputs["other"], ref.inputs["other"])
         assert torch.equal(d.inputs["event"], ref.inputs["event"])
     assert torch.equal(ds["pt-ordered"].inputs["b"], a.inputs["b"])
-    # rank by the selection column, without order: the published tensor plus the channel 0, 1/3, 2/3, 1
+    # rank by the selection column, without order: the default tensor plus the channel 0, 1/3, 2/3, 1
     # (-1 in an absent slot)
     r = ds["rank"].inputs["b"]
     assert torch.equal(r[:, [0, 1, 2, 3, 5]], ref.inputs["b"])
@@ -210,10 +208,8 @@ def test_rank_of_the_selection_column_with_ties(sample, tmp_path):
     path.write_bytes(src.read_bytes())
     with h5py.File(path, "r+") as f:
         pt, btag = f["INPUTS/Source/pt"][...], f["INPUTS/Source/btag"][...]
-        pt[40:200, 1], btag[40:200, 1] = (
-            pt[40:200, 0],
-            btag[40:200, 0],
-        )  # jets 0 and 1: same pT and b tag
+        # jets 0 and 1: same pT and b tag
+        pt[40:200, 1], btag[40:200, 1] = (pt[40:200, 0], btag[40:200, 0])
         btag[200:300, :] = 1.0  # every jet tagged
         f["INPUTS/Source/pt"][...], f["INPUTS/Source/btag"][...] = pt, btag
     plain = H5Dataset(path, parse_config(cfg_of("jets btag 4")))
@@ -269,9 +265,10 @@ def make_inputs(n=64, seed=0, rank=False):
             chans.append(torch.rand(n, k, generator=g).argsort(dim=1) / (k - 1))
         return torch.stack([*chans, torch.ones(n, k)], dim=1)
 
+    # nSelJets, HT
     event = torch.stack(
         [torch.full((n,), 12.0), 200 + 400 * torch.rand(n, generator=g)], dim=1
-    )  # nSelJets, HT
+    )
     return {"b": jets(4, rank), "other": jets(8), "event": event}
 
 
@@ -294,63 +291,40 @@ def build(run, reflect_eta, warm=3):
     return model, x
 
 
-def test_rank_is_an_input_of_the_candidates_only():
-    bt, b = (
-        CoReNet(spec_of(r), device="cpu") for r in ("btag-output", "pt-output-rank")
+@pytest.mark.parametrize(
+    "leaves", [None, "output"]
+)  # default dijets, output-symmetric dijets
+def test_rank_is_an_input_of_the_candidates_only(leaves):
+    """``rank btag`` adds one input to the b embedding only (not to the context objects or the other
+    role): the same state-dict keys, d / 2 = 4 more weights (phase-symmetric layer)."""
+    base, rank = (
+        CoReNet(parse_config(cfg_of(b, leaves)), device="cpu")
+        for b in ("jets btag 4", "jets btag 4 rank btag")
     )
-    assert (
-        bt._extras("b") == []
-        and b._extras("b") == ["rank"]
-        and b._extras("other") == []
-    )
-    assert (
-        bt.leaf_embed["b"].embed.features == 4 and b.leaf_embed["b"].embed.features == 5
-    )
-    assert (
-        b.context["HH"].embed.embed.features == 4
-    )  # the context objects carry no rank
-    d = {
-        k: v.numel() - bt.state_dict()[k].numel()
-        for k, v in b.state_dict().items()
-        if v.shape != bt.state_dict()[k].shape
-    }
-    assert list(b.state_dict()) == list(bt.state_dict())
-    assert all(k.startswith("leaf_embed.b.embed.") for k in d), d
-    n = {
-        r: sum(p.numel() for p in m.parameters() if p.requires_grad)
-        for r, m in (("btag-output", bt), ("pt-output-rank", b))
-    }
-    # one more input of the b embedding: d / 2 = 4 weights (phase-symmetric layer)
-    assert (
-        n["btag-output"] == 1444
-        and n["pt-output-rank"] == 1448
-        and sum(d.values()) >= 4
-    ), d
-    # the channel is used: changing it changes the output
+    assert base._extras("b") == [] and rank._extras("b") == ["rank"]
+    assert rank._extras("other") == []
+    assert base.leaf_embed["b"].embed.features == 4
+    assert rank.leaf_embed["b"].embed.features == 5
+    # the context objects carry no rank
+    assert rank.context["HH"].embed.embed.features == 4
+    sb, sr = base.state_dict(), rank.state_dict()
+    assert list(sb) == list(sr)
+    changed = [k for k in sb if sb[k].shape != sr[k].shape]
+    assert changed and all(k.startswith("leaf_embed.b.embed.") for k in changed)
+    n = [
+        sum(p.numel() for p in m.parameters() if p.requires_grad) for m in (base, rank)
+    ]
+    assert n == [1444, 1448]
+
+
+def test_rank_channel_is_used():
+    """Changing the rank channel changes the output."""
     model, x = build("pt-output-rank", reflect_eta=False)
     model.eval()
     y = {**x, "b": x["b"].clone()}
     y["b"][:, 4] = 1 - y["b"][:, 4]
     with torch.no_grad():
         assert not torch.allclose(model(x)["logits"], model(y)["logits"], atol=1e-3)
-
-
-def test_rank_alone_on_the_default_network():
-    """``rank`` without ``order`` and without ``pair_symmetry``: the same state-dict keys as the default
-    network, one more input of the b embedding (d / 2 = 4 weights)."""
-    default, rank = (
-        CoReNet(parse_config(cfg_of(b)), device="cpu")
-        for b in ("jets btag 4", "jets btag 4 rank btag")
-    )
-    sd, sr = default.state_dict(), rank.state_dict()
-    assert list(sd) == list(sr)
-    changed = [k for k in sd if sd[k].shape != sr[k].shape]
-    assert changed and all(k.startswith("leaf_embed.b.embed.") for k in changed)
-    n = [
-        sum(p.numel() for p in m.parameters() if p.requires_grad)
-        for m in (default, rank)
-    ]
-    assert n == [1444, 1448]
 
 
 @pytest.mark.parametrize("run", ["pt-output", "pt-output-rank"])
@@ -363,9 +337,8 @@ def test_candidate_permutation_invariance(run):
         for mode in ("train", "eval"):
             model.train(mode == "train")
 
-            def forward(
-                inp,
-            ):  # a copy, so that every forward starts from the same GBN state
+            # a copy, so that every forward starts from the same GBN state
+            def forward(inp):
                 return copy.deepcopy(model)(inp)
 
             out = forward(x)

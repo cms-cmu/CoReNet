@@ -76,16 +76,15 @@ GROUP_ALIASES = {
     "met": ("Met", "MET"),
 }
 COMPUTED_EVENT = ("nSelJets", "HT")
-LABEL_KEYS = (
-    "EVENT/label",
-    "CLASSIFICATIONS/EVENT/signal",
-)  # first one present is used
+# first one present is used
+LABEL_KEYS = ("EVENT/label", "CLASSIFICATIONS/EVENT/signal")
 WEIGHT_KEY, FOLD_KEY, EVENT_KEY = "EVENT/weight", "EVENT/fold", "EVENT/event"
+# H5Dataset.fold_rule; "none": the file has no EVENT/fold and no n_folds was given
 FOLD_RULE_EVENT, FOLD_RULE_COLUMN, FOLD_RULE_NONE = (
     "squares(event) % n_folds",
     "EVENT/fold",
     "none",
-)  # H5Dataset.fold_rule; "none": the file has no EVENT/fold and no n_folds was given
+)
 NO_FOLD = -1  # the fold of every event of a file loaded without folds
 FLAG_GROUP = "EVENT"  # flag columns of masked_classes: EVENT/<name>
 
@@ -252,9 +251,8 @@ def _take(
 ) -> tuple[np.ndarray, np.ndarray]:
     """(indices, valid) of the n preferred available members: (N, n) each. Available members first, then
     by ``keys`` in order (the first key dominates), remaining ties in file order (stable)."""
-    order = np.lexsort((*reversed(keys), ~avail), axis=1)[
-        :, :n
-    ]  # lexsort: the last key is the primary one
+    # lexsort: the last key is the primary one
+    order = np.lexsort((*reversed(keys), ~avail), axis=1)[:, :n]
     rows = np.arange(len(avail))[:, None]
     return order, avail[rows, order]
 
@@ -280,15 +278,12 @@ class H5Dataset(Dataset):
                 f"rest_order must be 'pt' or 'selector', got {rest_order!r}"
             )
         self.spec, self.path, self.rest_order = spec, Path(path), rest_order
-        self._taken: dict[
-            str, np.ndarray
-        ] = {}  # per collection: members already consumed by a role
-        self._last_keys: dict[
-            str, tuple[np.ndarray, ...]
-        ] = {}  # per collection: sort keys of the last explicit selector
-        self.selected: dict[
-            str, np.ndarray
-        ] = {}  # per role: (N, n) file slot of every role slot, -1 when padded
+        # per collection: members already consumed by a role
+        self._taken: dict[str, np.ndarray] = {}
+        # per collection: sort keys of the last explicit selector
+        self._last_keys: dict[str, tuple[np.ndarray, ...]] = {}
+        # per role: (N, n) file slot of every role slot, -1 when padded
+        self.selected: dict[str, np.ndarray] = {}
         inputs: dict[str, torch.Tensor] = {}
 
         with h5py.File(path, "r") as f:
@@ -405,9 +400,8 @@ class H5Dataset(Dataset):
         for j in range(role.n):  # mark the chosen members as consumed
             taken[rows[:, 0], idx[:, j]] |= valid[:, j]
         extra = []
-        if (
-            role.rank is not None
-        ):  # position by the ``rank`` column, ties as in the selection, in [0, 1]
+        # position by the ``rank`` column, ties as in the selection, in [0, 1]
+        if role.rank is not None:
             v = feats[role.rank][rows, idx]
             by = np.lexsort(
                 (idx, -feats["pt"][rows, idx], v if role.ascending else -v, ~valid),
@@ -416,9 +410,8 @@ class H5Dataset(Dataset):
             pos = np.empty_like(by)
             pos[rows, by] = np.arange(role.n)
             extra.append(pos.astype(np.float32) / max(role.n - 1, 1))
-        if (
-            role.order is not None
-        ):  # same members, presented by decreasing ``order`` column
+        # same members, presented by decreasing ``order`` column
+        if role.order is not None:
             slot = np.lexsort((-feats[role.order][rows, idx], ~valid), axis=1)  # stable
             idx, valid = idx[rows, slot], valid[rows, slot]
             extra = [e[rows, slot] for e in extra]
