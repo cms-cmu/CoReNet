@@ -58,15 +58,37 @@ To run with test coverage:
 pytest --cov=corenet tests/
 ```
 
-### Parity with the research code
+### Parity with a reference implementation
 
 ```bash
-CORENET_REFERENCE_REPO=/path/to/research-checkout pytest tests/reference -s
+CORENET_REFERENCE_CONFIG=/path/to/reference.yaml pytest tests/reference -s
 ```
 
-- `CORENET_REFERENCE_REPO`: checkout of the research repository; its `src/hcr` is imported, `data/h5/{hh4b,bbww}_all.h5` and the checkpoints under `models/` are read. Without it these tests are skipped.
+- `CORENET_REFERENCE_CONFIG`: a local YAML file, not tracked, that describes the reference implementation. Without it these tests are skipped.
 
-The tests require identical configurations, parameter counts, initial weights, loader tensors, eval-mode outputs and checkpoint evaluation. Training-mode outputs are not compared with the research code, because CoReNet embeds the slots of one leaf role in one node together (they share the ghost-batch statistics); the golden-file test below covers them.
+```yaml
+root: /path/to/reference/checkout   # its src/ is put on sys.path
+modules:                            # "module" or "module:attribute"
+  dataset: ...                      # loader class
+  blocks: ...                       # module with the network primitives
+  combinatorics: ...                # module with the candidate tables and reinforce layers
+  parse_config: ...                 # configuration parser
+  network: ...                      # network class
+  train: ...                        # trainer module (with main)
+  legacy_dataset: ...               # optional: loader of the original HH -> 4b network
+  legacy_network: ...               # optional: the original HH -> 4b network
+files:                              # relative to root
+  hh4b_config: ...                  # reference configurations of the two examples
+  bbww_config: ...
+  hh4b_data: ...                    # hh4b_all.h5, bbww_all.h5
+  bbww_data: ...
+  hh4b_checkpoint: ...              # trained reference checkpoints
+  bbww_checkpoint: ...
+  legacy_checkpoint: ...            # optional, with legacy_data
+  legacy_data: ...
+```
+
+The tests require identical configurations, parameter counts, initial weights, loader tensors, eval-mode outputs and checkpoint evaluation. Training-mode outputs are not compared with the reference implementation, because CoReNet embeds the slots of one leaf role in one node together (they share the ghost-batch statistics); the golden-file test below covers them.
 
 ### Golden files of the training-mode numerics
 

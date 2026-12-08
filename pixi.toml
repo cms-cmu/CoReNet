@@ -1,5 +1,5 @@
-# Reproducible environment for CoReNet, pinned the same way as the research repository (conda-forge builds of
-# PyTorch with their own CUDA/cuDNN, so the same binaries install on any linux-64 machine):
+# Reproducible environment for CoReNet (conda-forge builds of PyTorch with their own CUDA/cuDNN, so the same
+# binaries install on any linux-64 machine):
 #   pixi install             # CUDA build of PyTorch (any NVIDIA GPU supported by CUDA 12, Volta and newer)
 #   pixi run corenet-train --help
 # pixi.lock records the exact versions; commit it with the code.
