@@ -22,6 +22,9 @@ pixi shell                       # activate; or prefix every command with `pixi 
 pixi itself is a single static binary (`curl -fsSL https://pixi.sh/install.sh | sh`) that needs no root
 access. The environment is built for Linux (x86-64) with an NVIDIA GPU (CUDA 12).
 
+`pixi.toml` needs a recent pixi (tested with 0.86.0). If pixi reports an error in `pixi.toml` at the
+`platforms` line, update it with `pixi self-update`.
+
 This installs the command-line tools `corenet-validate`, `corenet-train`, `corenet-evaluate`,
 `corenet-export` and `corenet-report` (each has `--help`), and the Python package `corenet`. The unit tests run with
 `pytest tests`.

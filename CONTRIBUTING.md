@@ -19,6 +19,8 @@ pixi install
 pixi shell
 ```
 
+Use a recent pixi (tested with 0.86.0; `pixi self-update`): older versions cannot read the `platforms` entry of `pixi.toml`.
+
 ---
 
 ## Code Quality & Standards
