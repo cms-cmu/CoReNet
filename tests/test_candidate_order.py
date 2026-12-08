@@ -13,8 +13,8 @@ Checked here:
     by another column than the selection's (ties, ``lowest``); with tied b tags and tied pT, ``rank btag``
     is the position in the selection with and without ``order``; the validator names a missing rank column;
   * network: ``rank`` is one more input of the b embedding only (not of the context objects);
-  * permutation invariance of the candidates. With the dijet level exchange symmetric (``output``; the
-    quadjet level is ``input``-symmetric by default) the logits do not depend on the order of the four
+  * permutation invariance of the candidates. With ``symmetric_pairs`` (the dijet level exchange symmetric;
+    the quadjet level is symmetric in every network) the logits do not depend on the order of the four
     candidates, with or without ``rank`` -- except through ``reflect_eta``, which flips every eta by the
     sign of slot 0 of the first role: a permutation that brings a jet of the opposite eta sign to slot 0
     mirrors the event, and the network is not mirror symmetric. The ordered dijet level is not invariant.
@@ -38,17 +38,17 @@ from corenet.models.network import CoReNet
 
 PERMS = [list(p) for p in itertools.permutations(range(4))]
 
-# run -> (b role line, dijet = leaves pair symmetry); the quadjet level keeps its default (input)
+# run -> (b role line, training.symmetric_pairs)
 RUNS = {
-    "btag-output": ("jets btag 4", "output"),
-    "pt-output": ("jets btag 4 order pt", "output"),
-    "pt-output-rank": ("jets btag 4 order pt rank btag", "output"),
-    "pt-ordered": ("jets btag 4 order pt", "ordered"),
+    "btag-symmetric": ("jets btag 4", True),
+    "pt-symmetric": ("jets btag 4 order pt", True),
+    "pt-symmetric-rank": ("jets btag 4 order pt rank btag", True),
+    "pt-ordered": ("jets btag 4 order pt", False),
 }
 
 
-def cfg_of(b="jets btag 4", leaves=None, reflect_eta=None):
-    return hh4b_config(b, None if leaves is None else {"leaves": leaves}, reflect_eta)
+def cfg_of(b="jets btag 4", symmetric_pairs=None, reflect_eta=None):
+    return hh4b_config(b, symmetric_pairs, reflect_eta)
 
 
 def spec_of(run, reflect_eta=None):
@@ -124,7 +124,7 @@ def test_loader_order_and_rank(sample):
     path, cols = sample
     ds = {k: H5Dataset(path, parse_config(cfg_of(v[0]))) for k, v in RUNS.items()}
     ds["rank"] = H5Dataset(path, parse_config(cfg_of("jets btag 4 rank btag")))
-    ref, a, b = ds["btag-output"], ds["pt-output"], ds["pt-output-rank"]
+    ref, a, b = ds["btag-symmetric"], ds["pt-symmetric"], ds["pt-symmetric-rank"]
     n = len(ref)
     assert a.inputs["b"].shape == (n, 5, 4) and b.inputs["b"].shape == (n, 6, 4)
     for d in ds.values():  # the other jets, the event scalars: untouched
@@ -238,14 +238,12 @@ def test_validator_names_a_missing_rank_column(sample, tmp_path):
 
 
 # ----------------------------------------------------------------------------------- the network
-@pytest.mark.parametrize(
-    "leaves", [None, "output"]
-)  # default dijets, output-symmetric dijets
-def test_rank_is_an_input_of_the_candidates_only(leaves):
+@pytest.mark.parametrize("symmetric_pairs", [None, True])
+def test_rank_is_an_input_of_the_candidates_only(symmetric_pairs):
     """``rank btag`` adds one input to the b embedding only (not to the context objects or the other
     role): the same state-dict keys, d / 2 = 4 more weights (phase-symmetric layer)."""
     base, rank = (
-        CoReNet(parse_config(cfg_of(b, leaves)), device="cpu")
+        CoReNet(parse_config(cfg_of(b, symmetric_pairs)), device="cpu")
         for b in ("jets btag 4", "jets btag 4 rank btag")
     )
     assert base._extras("b") == [] and rank._extras("b") == ["rank"]
@@ -267,7 +265,8 @@ def test_rank_is_an_input_of_the_candidates_only(leaves):
 def test_rank_channel_is_used():
     """Changing the rank channel changes the output."""
     model, x = build(
-        spec_of("pt-output-rank", False), rank="pt-output-rank" == "pt-output-rank"
+        spec_of("pt-symmetric-rank", False),
+        rank="pt-symmetric-rank" == "pt-symmetric-rank",
     )
     model.eval()
     y = {**x, "b": x["b"].clone()}
@@ -276,12 +275,12 @@ def test_rank_channel_is_used():
         assert not torch.allclose(model(x)["logits"], model(y)["logits"], atol=1e-3)
 
 
-@pytest.mark.parametrize("run", ["pt-output", "pt-output-rank"])
+@pytest.mark.parametrize("run", ["pt-symmetric", "pt-symmetric-rank"])
 def test_candidate_permutation_invariance(run):
-    """Dijet output-symmetric, quadjet input-symmetric, no eta reflection: the logits and the set of view
+    """``symmetric_pairs`` (both levels exchange symmetric), no eta reflection: the logits and the set of view
     scores are the same for all 24 orders of the four candidates, in train mode (ghost batches, batch
     statistics) and in eval mode."""
-    model, x = build(spec_of(run, False), rank=run == "pt-output-rank")
+    model, x = build(spec_of(run, False), rank=run == "pt-symmetric-rank")
     with torch.no_grad():
         for mode in ("train", "eval"):
             model.train(mode == "train")
@@ -304,13 +303,13 @@ def test_candidate_permutation_invariance(run):
                 ), (mode, perm)
 
 
-@pytest.mark.parametrize("run", ["pt-output", "pt-output-rank"])
+@pytest.mark.parametrize("run", ["pt-symmetric", "pt-symmetric-rank"])
 def test_reflect_eta_is_the_only_order_dependence(run):
     """With ``reflect_eta`` (the default, and the setting of the trainings) every eta is multiplied by the
     sign of eta of slot 0 of the b role. A permutation that keeps slot 0 changes nothing; one that brings
     another jet to slot 0 leaves exactly the events unchanged whose new slot-0 jet has the same eta sign,
     and mirrors the others, which changes their logits. (Eval mode: every event on its own.)"""
-    model, x = build(spec_of(run, True), rank=run == "pt-output-rank")
+    model, x = build(spec_of(run, True), rank=run == "pt-symmetric-rank")
     model.eval()
     with torch.no_grad():
         out = model(x)["logits"]
@@ -343,7 +342,7 @@ def test_reflect_eta_is_the_only_order_dependence(run):
 def test_ordered_dijets_depend_on_the_candidate_order():
     """Sensitivity guard: pt-ordered (ordered dijet level) fails the same check."""
     model, x = build(
-        spec_of("pt-ordered", False), rank="pt-ordered" == "pt-output-rank"
+        spec_of("pt-ordered", False), rank="pt-ordered" == "pt-symmetric-rank"
     )
     with torch.no_grad():
         for mode in ("train", "eval"):
@@ -359,14 +358,14 @@ def test_ordered_dijets_depend_on_the_candidate_order():
 
 @pytest.mark.parametrize("reflect_eta", [False, True])
 def test_pt_order_against_btag_order_through_the_loader(sample, reflect_eta):
-    """The same network (dijet output-symmetric) on the loader's tensors in b-tag order (btag-output) and in pT order
-    (pt-output). Without ``reflect_eta`` the outputs agree for every event. With it they agree exactly for the events
+    """The same network (``symmetric_pairs``) on the loader's tensors in b-tag order (btag-symmetric) and in pT order
+    (pt-symmetric). Without ``reflect_eta`` the outputs agree for every event. With it they agree exactly for the events
     whose leading-pT candidate and first b-tag-ordered candidate have the same eta sign."""
     path, _ = sample
-    bt = H5Dataset(path, spec_of("btag-output", reflect_eta))
-    a = H5Dataset(path, spec_of("pt-output", reflect_eta))
+    bt = H5Dataset(path, spec_of("btag-symmetric", reflect_eta))
+    a = H5Dataset(path, spec_of("pt-symmetric", reflect_eta))
     torch.manual_seed(0)
-    model = CoReNet(spec_of("pt-output", reflect_eta), device="cpu")
+    model = CoReNet(spec_of("pt-symmetric", reflect_eta), device="cpu")
     model.updateMeanStd(a.inputs)
     model.initMeanStd()
     model.eval()

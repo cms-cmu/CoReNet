@@ -96,7 +96,7 @@ is the same file with every network and training setting written out ([Options.m
 ```yaml
   b:     jets btag 4 order pt rank btag
 training:
-  pair_symmetry: {leaves: output, composites: input}
+  symmetric_pairs: true
 ```
 
 * `b: jets btag 4 order pt rank btag`: the same four jets as `jets btag 4`. `order pt` gives them to the
@@ -108,9 +108,8 @@ training:
   by decreasing pT. The input is this position, not a tag flag: it shows where the tagged jets end only
   when the pT order breaks there. In `hh4b_small.h5` 83 % of the events have both tagged and untagged
   candidates, and in 79 % of these the first untagged candidate has a higher pT than the last tagged one.
-* `pair_symmetry: {leaves: output, composites: input}`: each Higgs candidate is computed for both
-  orders of its two jets and the two results are averaged, so it does not depend on which jet comes
-  first ([Options.md](./Options.md)).
+* `symmetric_pairs: true`: each Higgs candidate is computed for both orders of its two jets and the
+  two results are averaged, so it does not depend on which jet comes first ([Options.md](./Options.md)).
 
 `rank` is optional: `examples/hh4b/hh4b.yaml` trains without it. Use it when the number of tagged jets
 varies from event to event, as here: in `hh4b_small.h5` 15 % of the HH events and 3 % of the multijet

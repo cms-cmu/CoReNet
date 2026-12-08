@@ -19,7 +19,7 @@ The file grammar::
     labels:      [multijet, HH, ttbar]     # labels to train on, in label order (0, 1, 2, ...); optional
     combine:     [HH, tt]                       # must contain the main hypothesis
     training:    {features: 8, attention_heads: 2, ...}                  # network-wide options
-                 ... pair_symmetry: {leaves: ordered, composites: input}  # two interchangeable children
+                 ... symmetric_pairs: false    # true: two interchangeable objects, order-independent
     trainer:     {epochs: 20, lr: 0.01, ...}    # optional training-recipe defaults, read by corenet-train only
 
 Only ``objects``, ``hypotheses``, ``outputs`` and ``combine`` are required.
@@ -39,9 +39,6 @@ REST = "rest"  # the only reserved selector word: the members no earlier role to
 LOWEST = "lowest"  # trailing word of a role line: lowest value of the column first
 ORDER = "order"  # ``order <column>`` on a role line: present the selected members by decreasing <column>
 RANK = "rank"  # ``rank <column>`` on a role line, and the name of the extra feature it adds to the role
-# treatment of a node with two interchangeable children (``training.pair_symmetry``), per kind of children
-PAIR_SYMMETRY = ("ordered", "input", "output")
-PAIR_SYMMETRY_DEFAULT = {"leaves": "ordered", "composites": "input"}
 SECTIONS = (
     "objects",
     "event",
@@ -135,13 +132,10 @@ class TrainingSpec:
         True  # flip all eta so the leading member of the first role has eta >= 0
     )
     head_weights: dict[str, float] = field(default_factory=dict)
-    # a node with two interchangeable children, by kind of children (leaves: the two b of a Higgs; composites:
-    # the two Higgs of HH): ``ordered`` reads them in slot order, ``input`` replaces them by (a+b)/2 and
-    # |a-b|/2, ``output`` averages the reinforce block over both orders
-    pair_symmetry: dict[str, str] = field(default_factory=dict)
-
-    def __post_init__(self):  # a kind left out keeps its default
-        self.pair_symmetry = {**PAIR_SYMMETRY_DEFAULT, **(self.pair_symmetry or {})}
+    # a node of two interchangeable leaves (the two b of a Higgs, the two jets of a W): false reads them in
+    # slot order, true runs the reinforce block for both orders with the same weights and averages the
+    # results. Two interchangeable composites (the two Higgs of HH) always use the fixed (a+b)/2, |a-b|/2
+    symmetric_pairs: bool = False
 
 
 @dataclass
@@ -278,7 +272,13 @@ def _check_training(tr: dict) -> None:
             raise ConfigError(
                 f"training.{key} must be an integer >= 1, got {tr[key]!r}"
             )
-    for key in ("attention_gate", "kv_projection", "phase_symmetric", "reflect_eta"):
+    for key in (
+        "attention_gate",
+        "kv_projection",
+        "phase_symmetric",
+        "reflect_eta",
+        "symmetric_pairs",
+    ):
         if key in tr and not isinstance(tr[key], bool):
             raise ConfigError(f"training.{key} must be true or false, got {tr[key]!r}")
     hw = tr.get("head_weights", {})
@@ -288,16 +288,6 @@ def _check_training(tr: dict) -> None:
     ):
         raise ConfigError(
             f"training.head_weights must map output names to numbers >= 0, got {hw!r}"
-        )
-    ps = tr.get("pair_symmetry", {})
-    if ps is not None and (
-        not isinstance(ps, dict)
-        or any(k not in PAIR_SYMMETRY_DEFAULT for k in ps)
-        or any(v not in PAIR_SYMMETRY for v in ps.values())
-    ):
-        raise ConfigError(
-            f"training.pair_symmetry must map {' / '.join(PAIR_SYMMETRY_DEFAULT)} to one of "
-            f"{', '.join(PAIR_SYMMETRY)}, got {ps!r}"
         )
 
 
@@ -614,8 +604,6 @@ __all__ = [
     "KINEMATIC",
     "LOWEST",
     "ORDER",
-    "PAIR_SYMMETRY",
-    "PAIR_SYMMETRY_DEFAULT",
     "RANK",
     "REST",
     "SECTIONS",

@@ -1,6 +1,6 @@
 """Helpers shared by the tests.
 
-* The HH -> 4b example network on random inputs (tests/test_pair_symmetry.py,
+* The HH -> 4b example network on random inputs (tests/test_symmetric_pairs.py,
   tests/test_candidate_order.py): ``hh4b_config``, ``make_inputs``, ``permuted``, ``build``.
 * A short corenet-train run on a synthetic HH -> 4b file (tests/test_train.py,
   tests/test_recipe_options.py): ``train_hh4b``.
@@ -22,14 +22,14 @@ REPO = Path(__file__).resolve().parent.parent
 HH4B = REPO / "examples/hh4b/hh4b.yaml"
 
 
-def hh4b_config(b=None, pair_symmetry=None, reflect_eta=None) -> dict:
-    """examples/hh4b/hh4b.yaml with the ``b`` role line, ``training.pair_symmetry`` and
+def hh4b_config(b=None, symmetric_pairs=None, reflect_eta=None) -> dict:
+    """examples/hh4b/hh4b.yaml with the ``b`` role line, ``training.symmetric_pairs`` and
     ``training.reflect_eta`` replaced where given."""
     cfg = yaml.safe_load(HH4B.read_text())
     if b is not None:
         cfg["objects"]["b"] = b
-    if pair_symmetry is not None:
-        cfg["training"]["pair_symmetry"] = pair_symmetry
+    if symmetric_pairs is not None:
+        cfg["training"]["symmetric_pairs"] = symmetric_pairs
     if reflect_eta is not None:
         cfg["training"]["reflect_eta"] = reflect_eta
     return cfg

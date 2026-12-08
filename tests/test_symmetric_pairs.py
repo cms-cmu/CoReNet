@@ -1,20 +1,21 @@
-"""``training.pair_symmetry``: the treatment of a node with two interchangeable children, on the HH -> 4b
-example configuration (examples/hh4b/hh4b.yaml; H1 = [b, b] is a pair of leaves, HH = [H1, H2] a pair of
-composites).
+"""``training.symmetric_pairs`` on the HH -> 4b example configuration (examples/hh4b/hh4b.yaml; H1 = [b, b]
+is a node of two interchangeable leaves, HH = [H1, H2] one of two interchangeable composites).
 
-    ordered   the reinforce convolution reads [a, b, parent] in slot order
-    input     a, b are replaced by the fixed (a+b)/2, |a-b|/2 (``ReinforceLayer(symmetric_pair=True)``)
-    output    the block is evaluated for both orders with the same weights and its outputs are averaged
-              (``ResNetBlock(symmetric_output=True)``)
+    false (default)  H1 reads its two jets in slot order; HH uses the fixed (a+b)/2, |a-b|/2
+                     (``ReinforceLayer(symmetric_pair=True)``): the network of v1.0.0
+    true             H1 runs its block for both orders with the same weights and averages the outputs
+                     (``ResNetBlock(symmetric_output=True)``); HH as in the default
 
-The defaults (leaves ordered, composites input) are the network of the default configuration. Checked here:
-  * the configuration key and its defaults;
-  * block level: exchange invariance of ``output`` in train and eval mode, identical GBN statistics for
-    both presentations, unchanged ghost-batch splitting, no parameter or buffer added, and what the
-    residual of the averaged block depends on (more than a+b with two layers, a+b only with one);
-  * network level: logits unchanged under b-jet exchanges when both levels are symmetric, in train
-    mode (ghost batches) and eval mode; the default must NOT pass (sensitivity guard);
-  * parameter counts per variant; GBN running statistics after training steps with either presentation.
+Checked here:
+  * the configuration key, its default, its type, and that the former ``pair_symmetry`` key is rejected;
+  * block level: exchange invariance of ``symmetric_output`` in train and eval mode, identical GBN
+    statistics for both presentations, unchanged ghost-batch splitting, no parameter or buffer added,
+    and what the residual of the averaged block depends on (more than a+b with two layers, a+b only
+    with one);
+  * network level: with ``true`` the logits are unchanged under b-jet exchanges, in train mode (ghost
+    batches) and eval mode; the default must NOT pass (sensitivity guard);
+  * parameter counts and state-dict keys of both networks; GBN running statistics after training steps
+    with either presentation.
 
 A permutation of the four b slots moves jets between the two slots of a dijet AND dijets between the two
 slots of a pairing (e.g. swapping slots 0 and 1 turns the pairing (02)(13) into (03)(12) with its two
@@ -35,17 +36,6 @@ from corenet.models.combinatorics import ResNetBlock
 from corenet.models.config import ConfigError, parse_config
 from corenet.models.network import CoReNet
 
-# (leaves, composites)
-VARIANTS = {
-    "ordered-input": ("ordered", "input"),  # the default
-    "output-input": ("output", "input"),
-    "ordered-output": ("ordered", "output"),
-    "output-output": ("output", "output"),
-    "input-input": ("input", "input"),
-    "ordered-ordered": ("ordered", "ordered"),  # neither level symmetric
-}
-# both levels exchange symmetric
-SYMMETRIC = ["output-input", "output-output", "input-input"]
 # b-slot permutation -> permutation of the views {01|23}, {02|13}, {03|12}
 SWAPS = [
     ([1, 0, 2, 3], [0, 2, 1]),  # the two jets of the first dijet
@@ -55,13 +45,10 @@ SWAPS = [
 ]
 
 
-def spec_of(variant, reflect_eta=False):
-    ps = (
-        None
-        if variant is None
-        else dict(zip(("leaves", "composites"), VARIANTS[variant]))
+def spec_of(symmetric_pairs, reflect_eta=False):
+    return parse_config(
+        hh4b_config(symmetric_pairs=symmetric_pairs, reflect_eta=reflect_eta)
     )
-    return parse_config(hh4b_config(pair_symmetry=ps, reflect_eta=reflect_eta))
 
 
 def swaps_for(reflect_eta):
@@ -69,32 +56,30 @@ def swaps_for(reflect_eta):
 
 
 # ----------------------------------------------------------------------------------- configuration
-def test_config_key_and_defaults():
+def test_config_key_and_default():
     cfg = hh4b_config()
-    assert parse_config(cfg).training.pair_symmetry == {
-        "leaves": "ordered",
-        "composites": "input",
-    }
-    # the other kind keeps its default
-    cfg["training"]["pair_symmetry"] = {"leaves": "output"}
-    assert parse_config(cfg).training.pair_symmetry == {
-        "leaves": "output",
-        "composites": "input",
-    }
-    for bad in ({"leaves": "sym"}, {"dijets": "output"}, "output", ["output", "input"]):
-        cfg["training"]["pair_symmetry"] = bad
-        with pytest.raises(ConfigError, match=r"training\.pair_symmetry"):
+    assert parse_config(cfg).training.symmetric_pairs is False
+    cfg["training"]["symmetric_pairs"] = True
+    assert parse_config(cfg).training.symmetric_pairs is True
+    for bad in ("yes", 1, {"leaves": "output"}):
+        cfg["training"]["symmetric_pairs"] = bad
+        with pytest.raises(
+            ConfigError, match=r"training\.symmetric_pairs must be true or false"
+        ):
             parse_config(cfg)
+    cfg = hh4b_config()
+    cfg["training"]["pair_symmetry"] = {"leaves": "output"}
+    with pytest.raises(ConfigError, match=r"unknown keys \['pair_symmetry'\]"):
+        parse_config(cfg)
 
 
-@pytest.mark.parametrize("variant", [None, *VARIANTS])
-def test_blocks_follow_the_configuration(variant):
-    model = CoReNet(spec_of(variant), device="cpu")
-    leaves, composites = VARIANTS[variant or "ordered-input"]
-    for node, mode in (("H1", leaves), ("HH", composites)):
-        block = model.resnet[node]
-        assert block.symmetric_output == (mode == "output"), node
-        assert all(r.symmetric_pair == (mode == "input") for r in block.reinforce), node
+@pytest.mark.parametrize("symmetric_pairs", [None, False, True])
+def test_blocks_follow_the_configuration(symmetric_pairs):
+    model = CoReNet(spec_of(symmetric_pairs), device="cpu")
+    h1, hh = model.resnet["H1"], model.resnet["HH"]
+    assert h1.symmetric_output is bool(symmetric_pairs)
+    assert not any(r.symmetric_pair for r in h1.reinforce)
+    assert not hh.symmetric_output and all(r.symmetric_pair for r in hh.reinforce)
 
 
 # ----------------------------------------------------------------------------------- the block
@@ -224,9 +209,8 @@ def test_residual_of_the_averaged_block(nLayers, more_than_sum):
 
 # ----------------------------------------------------------------------------------- the network
 @pytest.mark.parametrize("reflect_eta", [False, True])
-@pytest.mark.parametrize("variant", SYMMETRIC)
-def test_jet_exchange_invariance(variant, reflect_eta):
-    model, x = build(spec_of(variant, reflect_eta))
+def test_jet_exchange_invariance(reflect_eta):
+    model, x = build(spec_of(True, reflect_eta))
     with torch.no_grad():
         for mode in ("train", "eval"):
             # train: 4 ghost batches, statistics of the batch itself
@@ -248,12 +232,9 @@ def test_jet_exchange_invariance(variant, reflect_eta):
                 ), (mode, perm)
 
 
-@pytest.mark.parametrize(
-    "variant", ["ordered-input", "ordered-output", "ordered-ordered"]
-)
-def test_ordered_dijets_are_not_exchange_invariant(variant):
-    """Sensitivity guard: with ordered dijets (the default, ordered-output and ordered-ordered) the same check fails."""
-    model, x = build(spec_of(variant))
+def test_ordered_dijets_are_not_exchange_invariant():
+    """Sensitivity guard: with the default (dijets read in slot order) the same check fails."""
+    model, x = build(spec_of(False))
     with torch.no_grad():
         for mode in ("train", "eval"):
             model.train(mode == "train")
@@ -265,15 +246,15 @@ def test_ordered_dijets_are_not_exchange_invariant(variant):
                 ), (mode, perm)
 
 
-@pytest.mark.parametrize("variant", VARIANTS)
-def test_single_level_exchange(variant):
+@pytest.mark.parametrize("symmetric_pairs", [False, True])
+def test_single_level_exchange(symmetric_pairs):
     """Each level on its own block, with the child pixels the network would feed it replaced by random
-    ones: exchanging the two children of every candidate leaves ``input`` and ``output`` blocks
-    unchanged and changes ``ordered`` blocks."""
-    model, _ = build(spec_of(variant))
+    ones: exchanging the two children of every candidate leaves HH unchanged in both networks, and H1
+    unchanged only with ``symmetric_pairs``."""
+    model, _ = build(spec_of(symmetric_pairs))
     model.eval()
     g = torch.Generator().manual_seed(7)
-    for node, mode in zip(("H1", "HH"), VARIANTS[variant]):
+    for node, invariant in (("H1", symmetric_pairs), ("HH", True)):
         n_cand = model.tables["HH"].nodes[node].n
         x0 = torch.randn(BS, D, 2 * n_cand, generator=g)
         xx0 = torch.randn(BS, D, n_cand, generator=g)
@@ -284,46 +265,30 @@ def test_single_level_exchange(variant):
                 torch.relu(x0)[:, :, swap], torch.relu(xx0), x0[:, :, swap], xx0
             )
         a, b = (torch.cat(t, 1) if isinstance(t, tuple) else t for t in (a, b))
-        assert torch.allclose(a, b, atol=1e-5) == (mode != "ordered"), (node, mode)
+        assert torch.allclose(a, b, atol=1e-5) == invariant, node
 
 
 def test_parameter_counts():
-    """``output`` has the parameters of ``ordered`` (same names and shapes); ``input`` adds its fixed,
-    non-trainable sym / antisym kernels (2 x 2 x d x 2 = 64 entries per node for d = 8)."""
-    total, trainable, keys = {}, {}, {}
-    for v in VARIANTS:
-        model = CoReNet(spec_of(v), device="cpu")
-        total[v] = sum(p.numel() for p in model.parameters())
-        trainable[v] = sum(p.numel() for p in model.parameters() if p.requires_grad)
-        keys[v] = {k: tuple(t.shape) for k, t in model.state_dict().items()}
-    assert len(set(trainable.values())) == 1 and trainable["ordered-input"] == 1444
-    assert total == {
-        "ordered-input": 1508,
-        "output-input": 1508,
-        "ordered-output": 1444,
-        "output-output": 1444,
-        "input-input": 1572,
-        "ordered-ordered": 1444,
+    """``symmetric_pairs`` adds no parameters: both networks have 1,508 parameters (1,444 trainable and
+    the fixed sym / antisym kernels of HH) and the same state-dict keys and shapes."""
+    models = {v: CoReNet(spec_of(v), device="cpu") for v in (False, True)}
+    for model in models.values():
+        assert sum(p.numel() for p in model.parameters()) == 1508
+        assert sum(p.numel() for p in model.parameters() if p.requires_grad) == 1444
+    keys = {
+        v: {k: tuple(t.shape) for k, t in m.state_dict().items()}
+        for v, m in models.items()
     }
-    # leaves ordered -> output: the state dict of the default
-    assert keys["output-input"] == keys["ordered-input"]
-    assert keys["output-output"] == keys["ordered-output"]  # leaves ordered -> output
-    assert (
-        keys["ordered-ordered"] == keys["ordered-output"]
-    )  # composites ordered -> output
-    fixed = {k for k in keys["ordered-input"] if ".sym." in k or ".antisym." in k}
+    assert keys[True] == keys[False]
+    fixed = {k for k in keys[False] if ".sym." in k or ".antisym." in k}
     assert len(fixed) == 4 and all(k.startswith("resnet.HH.") for k in fixed)
-    assert {k: s for k, s in keys["ordered-input"].items() if k not in fixed} == keys[
-        "ordered-output"
-    ]
 
 
-@pytest.mark.parametrize("variant", ["output-output", "output-input"])
-def test_running_statistics_do_not_depend_on_the_presentation(variant, steps=5):
+def test_running_statistics_do_not_depend_on_the_presentation(steps=5):
     """N optimiser steps (4 ghost batches) on batches presented as (a, b) or as (b, a): every buffer and
     parameter stays finite and the two networks agree (to float rounding; the sums run in another order)."""
     torch.manual_seed(0)
-    m1 = CoReNet(spec_of(variant), device="cpu")
+    m1 = CoReNet(spec_of(True), device="cpu")
     x = make_inputs()
     m1.updateMeanStd(x)
     m1.initMeanStd()

@@ -26,4 +26,4 @@ training:
   attention_gate: true
   kv_projection: true
   phase_symmetric: true
-  pair_symmetry: {leaves: output, composites: input}   # dijets: both jet orders, averaged
+  symmetric_pairs: true   # a Higgs candidate does not depend on the order of its two jets

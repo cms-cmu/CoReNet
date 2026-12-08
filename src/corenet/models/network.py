@@ -233,20 +233,17 @@ class CoReNet(nn.Module):
                 n_in = 3 if node in self.tops else 4
                 self.node_embed[node] = _Embed(n_in, self.d, ps, node, device)
                 children_composite = all(c not in self.leaves for c in nt.children)
-                # two interchangeable children: ordered | input (sym / antisym) | output (both orders averaged)
-                pair = (
-                    tr.pair_symmetry["composites" if children_composite else "leaves"]
-                    if nt.symmetric_children and k == 2
-                    else "ordered"
-                )
+                pair = nt.symmetric_children and k == 2  # two interchangeable children
                 # per-slot child pixels
                 groups = [[p * k + j for j in range(k)] for p in range(nt.n)]
                 self.resnet[node] = ResNetBlock(
                     self.d,
                     groups,
                     phase_symmetric=ps,
-                    symmetric_pair=pair == "input",
-                    symmetric_output=pair == "output",
+                    symmetric_pair=pair and children_composite,
+                    symmetric_output=pair
+                    and not children_composite
+                    and tr.symmetric_pairs,
                     device=device,
                     prefix=f"{node} ",
                     nLayers=2,
