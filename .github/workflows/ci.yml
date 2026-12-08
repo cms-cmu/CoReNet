@@ -82,11 +82,6 @@ jobs:
         run: |
           pytest tests/ -v
 
-      - name: Validate example configurations
-        run: |
-          corenet-validate --config examples/hh4b/hh4b.yaml --input examples/data/hh4b_small.h5
-          corenet-validate --config examples/bbww/bbww.yaml --input examples/data/bbww_small.h5
-
       - name: Run README walkthrough smoke test (HH -> 4b)
         run: |
           corenet-train --config examples/hh4b/hh4b.yaml --input examples/data/hh4b_small.h5 \

@@ -26,19 +26,14 @@ that keep slot 0 are used.
 from __future__ import annotations
 
 import copy
-import math
-from pathlib import Path
 
 import pytest
 import torch
-import yaml
+from helpers import build, hh4b_config, make_inputs, permuted
 
 from corenet.models.combinatorics import ResNetBlock
 from corenet.models.config import ConfigError, parse_config
 from corenet.models.network import CoReNet
-
-repo = Path(__file__).resolve().parent.parent
-CFG = repo / "examples" / "hh4b" / "hh4b.yaml"
 
 # (leaves, composites)
 VARIANTS = {
@@ -59,50 +54,13 @@ SWAPS = [
 ]
 
 
-def make_inputs(n=64, seed=0):
-    g = torch.Generator().manual_seed(seed)
-
-    def jets(k):
-        pt = 30 + 120 * torch.rand(n, k, generator=g)
-        eta = 4.8 * torch.rand(n, k, generator=g) - 2.4
-        phi = math.tau * torch.rand(n, k, generator=g) - math.pi
-        m = 5 + 20 * torch.rand(n, k, generator=g)
-        return torch.stack([pt, eta, phi, m, torch.ones(n, k)], dim=1)  # (n, 4+1, k)
-
-    # nSelJets, HT
-    event = torch.stack(
-        [torch.full((n,), 12.0), 200 + 400 * torch.rand(n, generator=g)], dim=1
-    )
-    return {"b": jets(4), "other": jets(8), "event": event}
-
-
-def permuted(x, perm):
-    return {**x, "b": x["b"][:, :, perm]}
-
-
 def spec_of(variant, reflect_eta=False):
-    cfg = yaml.safe_load(CFG.read_text())
-    cfg["training"]["reflect_eta"] = reflect_eta
-    if variant is not None:
-        leaves, composites = VARIANTS[variant]
-        cfg["training"]["pair_symmetry"] = {"leaves": leaves, "composites": composites}
-    return parse_config(cfg)
-
-
-def build(variant, reflect_eta=False, warm=3):
-    """Network with frozen input statistics and, after ``warm`` train-mode forwards with 4 ghost batches,
-    non-trivial running statistics in every GBN."""
-    torch.manual_seed(0)
-    model = CoReNet(spec_of(variant, reflect_eta), device="cpu")
-    x = make_inputs()
-    model.updateMeanStd(x)
-    model.initMeanStd()
-    model.train()
-    model.setGhostBatches(4)
-    with torch.no_grad():
-        for i in range(warm):
-            model(make_inputs(seed=100 + i))
-    return model, x
+    ps = (
+        None
+        if variant is None
+        else dict(zip(("leaves", "composites"), VARIANTS[variant]))
+    )
+    return parse_config(hh4b_config(pair_symmetry=ps, reflect_eta=reflect_eta))
 
 
 def swaps_for(reflect_eta):
@@ -111,7 +69,7 @@ def swaps_for(reflect_eta):
 
 # ----------------------------------------------------------------------------------- configuration
 def test_config_key_and_defaults():
-    cfg = yaml.safe_load(CFG.read_text())
+    cfg = hh4b_config()
     assert parse_config(cfg).training.pair_symmetry == {
         "leaves": "ordered",
         "composites": "input",
@@ -267,7 +225,7 @@ def test_residual_of_the_averaged_block(nLayers, more_than_sum):
 @pytest.mark.parametrize("reflect_eta", [False, True])
 @pytest.mark.parametrize("variant", SYMMETRIC)
 def test_jet_exchange_invariance(variant, reflect_eta):
-    model, x = build(variant, reflect_eta)
+    model, x = build(spec_of(variant, reflect_eta))
     with torch.no_grad():
         for mode in ("train", "eval"):
             # train: 4 ghost batches, statistics of the batch itself
@@ -292,7 +250,7 @@ def test_jet_exchange_invariance(variant, reflect_eta):
 @pytest.mark.parametrize("variant", ["ordered-input", "ordered-output"])
 def test_ordered_dijets_are_not_exchange_invariant(variant):
     """Sensitivity guard: with ordered dijets (the default, and ordered-output) the same check fails."""
-    model, x = build(variant)
+    model, x = build(spec_of(variant))
     with torch.no_grad():
         for mode in ("train", "eval"):
             model.train(mode == "train")
@@ -309,7 +267,7 @@ def test_single_level_exchange(variant):
     """Each level on its own block, with the child pixels the network would feed it replaced by random
     ones: exchanging the two children of every candidate leaves ``input`` and ``output`` blocks
     unchanged and changes ``ordered`` blocks."""
-    model, _ = build(variant)
+    model, _ = build(spec_of(variant))
     model.eval()
     g = torch.Generator().manual_seed(7)
     for node, mode in zip(("H1", "HH"), VARIANTS[variant]):

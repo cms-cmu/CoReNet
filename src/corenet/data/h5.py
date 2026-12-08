@@ -177,7 +177,7 @@ def masked_label_problems(
     return problems
 
 
-def check_masked_classes(
+def masked_classes_file_problems(
     f: h5py.File, spec: NetworkSpec, masked_classes: dict
 ) -> list[str]:
     """Problems of a file for ``masked_classes`` (empty list: none): every flag column exists and is
@@ -516,11 +516,11 @@ __all__ = [
     "NO_FOLD",
     "WEIGHT_KEY",
     "H5Dataset",
-    "check_masked_classes",
     "columns_to_read",
     "event_source",
     "fold_of",
     "group_candidates",
+    "masked_classes_file_problems",
     "masked_label_problems",
     "read_flag",
     "resolve_group",

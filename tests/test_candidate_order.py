@@ -24,21 +24,18 @@ from __future__ import annotations
 
 import copy
 import itertools
-import math
-from pathlib import Path
 
 import h5py
 import numpy as np
 import pytest
 import torch
 import yaml
+from helpers import build, hh4b_config, permuted
 
 from corenet.data.h5 import H5Dataset
 from corenet.models.config import ConfigError, parse_config
 from corenet.models.network import CoReNet
 
-repo = Path(__file__).resolve().parent.parent
-CFG = repo / "examples" / "hh4b" / "hh4b.yaml"
 PERMS = [list(p) for p in itertools.permutations(range(4))]
 
 # run -> (b role line, dijet = leaves pair symmetry); the quadjet level keeps its default (input)
@@ -51,13 +48,7 @@ RUNS = {
 
 
 def cfg_of(b="jets btag 4", leaves=None, reflect_eta=None):
-    cfg = yaml.safe_load(CFG.read_text())
-    cfg["objects"]["b"] = b
-    if leaves is not None:
-        cfg["training"]["pair_symmetry"] = {"leaves": leaves}
-    if reflect_eta is not None:
-        cfg["training"]["reflect_eta"] = reflect_eta
-    return cfg
+    return hh4b_config(b, None if leaves is None else {"leaves": leaves}, reflect_eta)
 
 
 def spec_of(run, reflect_eta=None):
@@ -247,50 +238,6 @@ def test_validator_names_a_missing_rank_column(sample, tmp_path):
 
 
 # ----------------------------------------------------------------------------------- the network
-def make_inputs(n=64, seed=0, rank=False):
-    """Random candidates in decreasing-pT slot order; with ``rank`` a random b-tag rank per jet."""
-    g = torch.Generator().manual_seed(seed)
-
-    def jets(k, extra=False):
-        pt = (
-            (30 + 120 * torch.rand(n, k, generator=g))
-            .sort(dim=1, descending=True)
-            .values
-        )
-        eta = 4.8 * torch.rand(n, k, generator=g) - 2.4
-        phi = math.tau * torch.rand(n, k, generator=g) - math.pi
-        m = 5 + 20 * torch.rand(n, k, generator=g)
-        chans = [pt, eta, phi, m]
-        if extra:
-            chans.append(torch.rand(n, k, generator=g).argsort(dim=1) / (k - 1))
-        return torch.stack([*chans, torch.ones(n, k)], dim=1)
-
-    # nSelJets, HT
-    event = torch.stack(
-        [torch.full((n,), 12.0), 200 + 400 * torch.rand(n, generator=g)], dim=1
-    )
-    return {"b": jets(4, rank), "other": jets(8), "event": event}
-
-
-def permuted(x, perm):
-    return {**x, "b": x["b"][:, :, perm]}
-
-
-def build(run, reflect_eta, warm=3):
-    """Network with frozen input statistics and non-trivial running statistics in every GBN."""
-    torch.manual_seed(0)
-    model = CoReNet(spec_of(run, reflect_eta), device="cpu")
-    x = make_inputs(rank=run == "pt-output-rank")
-    model.updateMeanStd(x)
-    model.initMeanStd()
-    model.train()
-    model.setGhostBatches(4)
-    with torch.no_grad():
-        for i in range(warm):
-            model(make_inputs(seed=100 + i, rank=run == "pt-output-rank"))
-    return model, x
-
-
 @pytest.mark.parametrize(
     "leaves", [None, "output"]
 )  # default dijets, output-symmetric dijets
@@ -319,7 +266,9 @@ def test_rank_is_an_input_of_the_candidates_only(leaves):
 
 def test_rank_channel_is_used():
     """Changing the rank channel changes the output."""
-    model, x = build("pt-output-rank", reflect_eta=False)
+    model, x = build(
+        spec_of("pt-output-rank", False), rank="pt-output-rank" == "pt-output-rank"
+    )
     model.eval()
     y = {**x, "b": x["b"].clone()}
     y["b"][:, 4] = 1 - y["b"][:, 4]
@@ -332,7 +281,7 @@ def test_candidate_permutation_invariance(run):
     """Dijet output-symmetric, quadjet input-symmetric, no eta reflection: the logits and the set of view
     scores are the same for all 24 orders of the four candidates, in train mode (ghost batches, batch
     statistics) and in eval mode."""
-    model, x = build(run, reflect_eta=False)
+    model, x = build(spec_of(run, False), rank=run == "pt-output-rank")
     with torch.no_grad():
         for mode in ("train", "eval"):
             model.train(mode == "train")
@@ -361,7 +310,7 @@ def test_reflect_eta_is_the_only_order_dependence(run):
     sign of eta of slot 0 of the b role. A permutation that keeps slot 0 changes nothing; one that brings
     another jet to slot 0 leaves exactly the events unchanged whose new slot-0 jet has the same eta sign,
     and mirrors the others, which changes their logits. (Eval mode: every event on its own.)"""
-    model, x = build(run, reflect_eta=True)
+    model, x = build(spec_of(run, True), rank=run == "pt-output-rank")
     model.eval()
     with torch.no_grad():
         out = model(x)["logits"]
@@ -393,7 +342,9 @@ def test_reflect_eta_is_the_only_order_dependence(run):
 
 def test_ordered_dijets_depend_on_the_candidate_order():
     """Sensitivity guard: pt-ordered (ordered dijet level) fails the same check."""
-    model, x = build("pt-ordered", reflect_eta=False)
+    model, x = build(
+        spec_of("pt-ordered", False), rank="pt-ordered" == "pt-output-rank"
+    )
     with torch.no_grad():
         for mode in ("train", "eval"):
             model.train(mode == "train")

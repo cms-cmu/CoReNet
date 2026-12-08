@@ -138,9 +138,10 @@ class TrainingSpec:
     # a node with two interchangeable children, by kind of children (leaves: the two b of a Higgs; composites:
     # the two Higgs of HH): ``ordered`` reads them in slot order, ``input`` replaces them by (a+b)/2 and
     # |a-b|/2, ``output`` averages the reinforce block over both orders
-    pair_symmetry: dict[str, str] = field(
-        default_factory=lambda: dict(PAIR_SYMMETRY_DEFAULT)
-    )
+    pair_symmetry: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self):  # a kind left out keeps its default
+        self.pair_symmetry = {**PAIR_SYMMETRY_DEFAULT, **(self.pair_symmetry or {})}
 
 
 @dataclass
@@ -560,8 +561,6 @@ def parse_config(cfg: dict) -> NetworkSpec:
     _check_training(tr)
     if tr.get("head_weights") is None:
         tr.pop("head_weights", None)
-    # an omitted kind keeps its default
-    tr["pair_symmetry"] = {**PAIR_SYMMETRY_DEFAULT, **(tr.get("pair_symmetry") or {})}
     training = TrainingSpec(**tr)
     if training.features % training.attention_heads:
         raise ConfigError(
