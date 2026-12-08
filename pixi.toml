@@ -8,7 +8,7 @@ name = "corenet"
 version = "1.1.0"
 description = "CoReNet (Combinatorial Residual Network): a decay-chain-configurable neural network for event classification in collider physics"
 channels = ["conda-forge"]
-platforms = ["linux-64"]
+platforms = [{ name = "linux-64-cuda-12-0", subdir = "linux-64", cuda = "12.0" }]
 
 [dependencies]
 python = ">=3.13,<3.14"
@@ -21,13 +21,13 @@ matplotlib-base = "*"
 pytest = "*"
 onnx = "*"
 onnxruntime = "*"
+ruff = ">=0.17.6,<0.18"
 
 [pypi-dependencies]
 corenet = { path = ".", editable = true }
 
 [feature.gpu]
-platforms = ["linux-64"]
-system-requirements = { cuda = "12.0" }
+platforms = ["linux-64-cuda-12-0"]
 
 [feature.gpu.dependencies]
 pytorch-gpu = ">=2.12.1,<3"
