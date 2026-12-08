@@ -236,6 +236,13 @@ class CoReNet(nn.Module):
                     3 if node in self.tops else 4
                 )  # node features: log pt, eta, log m (+ dphi to its parent)
                 self.node_embed[node] = _Embed(n_in, self.d, ps, node, device)
+                children_composite = all(c not in self.leaves for c in nt.children)
+                # two interchangeable children: ordered | input (sym / antisym) | output (both orders averaged)
+                pair = (
+                    tr.pair_symmetry["composites" if children_composite else "leaves"]
+                    if nt.symmetric_children and k == 2
+                    else "ordered"
+                )
                 groups = [
                     [p * k + j for j in range(k)] for p in range(nt.n)
                 ]  # per-slot child pixels
@@ -243,7 +250,8 @@ class CoReNet(nn.Module):
                     self.d,
                     groups,
                     phase_symmetric=ps,
-                    symmetric_pair=nt.symmetric_children and k == 2,
+                    symmetric_pair=pair == "input",
+                    symmetric_output=pair == "output",
                     device=device,
                     prefix=f"{node} ",
                     nLayers=2,
@@ -404,13 +412,15 @@ class CoReNet(nn.Module):
         return sorted(nodes, key=dep)
 
     def _extras(self, role):
-        feats = self.spec.collection_of(role).features
+        feats = self.spec.features_of(
+            role
+        )  # the collection's features (+ rank of a role declared with it)
         return [
             f for f in feats if f not in KINEMATIC
         ]  # every non-kinematic feature is an input
 
     def _kinematic_channels(self, role):
-        feats = self.spec.collection_of(role).features
+        feats = self.spec.features_of(role)
         return [feats.index(k) if k in feats else None for k in KINEMATIC]
 
     def _table_of(self, name):
@@ -452,7 +462,7 @@ class CoReNet(nn.Module):
             for i, c in enumerate(chans):
                 if c is not None:
                     kin[:, i] = x[:, c]
-            feats = self.spec.collection_of(r).features
+            feats = self.spec.features_of(r)
             extras = [feats.index(f) for f in self._extras(r)]
             leaf_extra[r] = x[:, extras, :] if extras else None
             leaf_present[r] = x[:, -1, :] != -1  # presence flag is the last channel

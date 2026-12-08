@@ -140,7 +140,13 @@ def check_config(path, report: Report) -> NetworkSpec | None:
         report.ok(
             sec,
             f"role `{r.name}`: {r.n} x `{r.collection}` selected by `{r.selector}`{how} "
-            f"(reads {', '.join(r.columns)} for the selection)",
+            f"(reads {', '.join(r.columns)} for the selection)"
+            + (f", presented by decreasing `{r.order}`" if r.order else "")
+            + (
+                ", with the extra input `rank` (position in the selection order)"
+                if r.rank
+                else ""
+            ),
         )
     for h, T in model.tables.items():
         nodes = ", ".join(f"{n} ({T.nodes[n].n})" for n in model.levels[h])

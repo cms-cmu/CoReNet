@@ -6,6 +6,7 @@ One loader serves every topology: it reads the collections named in the configur
 ``CoReNet.forward`` expects,
 
     inputs[role]      (N, len(collection.features) + 1, n)  features in the collection's order,
+                                                            (then ``rank`` for a role declared with it,)
                                                             presence flag (+1 / -1) as the LAST channel,
                                                             padded slots = -1 everywhere
     inputs["event"]   (N, len(spec.event))                  event scalars in the configured order
@@ -38,6 +39,15 @@ Selectors, applied to the collection's present members in configuration order:
     rest n              up to n of the members no earlier role consumed; ``rest_order`` decides their order:
                         "pt" (default) or "selector", which continues the ordering of the preceding role on
                         the same collection.
+
+An explicit selector line may end with ``order <column>`` and / or ``rank`` (in this sequence). Neither
+changes which members are selected:
+
+    order <column>      the n selected members fill the slots by decreasing <column> (ties: in selection
+                        order, absent slots last) instead of in selection order
+    rank                one more channel after the collection's features: the position of the member in the
+                        selection order (0 = first selected) divided by n - 1, so 0 .. 1 (0 for n = 1); -1
+                        in an absent slot. With ``order`` it moves with the member.
 
 ``nSelJets`` and ``HT`` are always computed from the first collection with ``max > 1`` (number of
 present members and scalar sum of their pT); every other event scalar is read from ``EVENT/<name>``.
@@ -392,8 +402,17 @@ class H5Dataset(Dataset):
         rows = np.arange(len(present))[:, None]
         for j in range(role.n):  # mark the chosen members as consumed
             taken[rows[:, 0], idx[:, j]] |= valid[:, j]
+        # position in the selection order, scaled to [0, 1]
+        rank = np.broadcast_to(
+            np.arange(role.n, dtype=np.float32) / max(role.n - 1, 1), idx.shape
+        )
+        if (
+            role.order is not None
+        ):  # same members, presented by decreasing ``order`` column
+            slot = np.lexsort((-feats[role.order][rows, idx], ~valid), axis=1)  # stable
+            idx, valid, rank = idx[rows, slot], valid[rows, slot], rank[rows, slot]
         self.selected[role.name] = np.where(valid, idx, -1).astype(np.int64)
-        return self._stack(coll, feats, idx, valid)
+        return self._stack(coll, feats, idx, valid, extra=[rank] if role.rank else None)
 
     @staticmethod
     def _stack(
@@ -401,14 +420,21 @@ class H5Dataset(Dataset):
         feats: dict[str, np.ndarray],
         idx: np.ndarray,
         valid: np.ndarray,
+        extra: list[np.ndarray] | None = None,
     ) -> torch.Tensor:
-        """(N, len(features) + 1, n): features in configuration order, presence flag last, padding -1;
-        float32 (the columns are cast here). Columns read only for a selector are not stacked."""
+        """(N, len(features) + len(extra) + 1, n): features in configuration order, then the ``extra``
+        per-slot channels ((N, n) each, already in slot order), presence flag last, padding -1; float32
+        (the columns are cast here). Columns read only for a selector are not stacked."""
         n, slots = idx.shape
         rows = np.arange(n)[:, None]
-        x = np.full((n, len(coll.features) + 1, slots), -1.0, dtype=np.float32)
+        extra = extra or []
+        x = np.full(
+            (n, len(coll.features) + len(extra) + 1, slots), -1.0, dtype=np.float32
+        )
         for i, k in enumerate(coll.features):
             x[:, i] = np.where(valid, feats[k][rows, idx], -1.0).astype(np.float32)
+        for i, e in enumerate(extra, start=len(coll.features)):
+            x[:, i] = np.where(valid, e, -1.0).astype(np.float32)
         x[:, -1] = np.where(valid, 1.0, -1.0)
         return torch.from_numpy(x)
 

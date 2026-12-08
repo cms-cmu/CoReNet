@@ -1,7 +1,7 @@
 """Exchange symmetry of the two b jets of a Higgs candidate on the HH -> 4b example configuration
-(examples/hh4b/hh4b.yaml): every two-body node with interchangeable children (H1, HH) uses the fixed
-symmetric / antisymmetric projections, so the outputs do not depend on the order in which the two jets
-of a dijet are presented.
+(examples/hh4b/hh4b.yaml) with ``training.pair_symmetry: {leaves: input}``: every two-body node with
+interchangeable children (H1, HH) uses the fixed symmetric / antisymmetric projections, so the outputs do
+not depend on the order in which the two jets of a dijet are presented.
 
 Random inputs in the loader contract: role tensors (n, len(features) + 1, slots) with the presence flag
 last, event scalars (n, 2); eval mode, 0 ghost batches. Swapping the b slots 0 and 1 (or 2 and 3) keeps
@@ -52,6 +52,7 @@ def make_inputs(n=64, seed=0):
 def build(reflect_eta=False):
     cfg = yaml.safe_load(CFG.read_text())
     cfg["training"]["reflect_eta"] = reflect_eta
+    cfg["training"]["pair_symmetry"] = {"leaves": "input"}
     torch.manual_seed(0)
     model = CoReNet(parse_config(cfg), device="cpu")
     x = make_inputs()
