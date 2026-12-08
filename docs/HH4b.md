@@ -105,11 +105,18 @@ training:
   position, not the b tag itself; the `other` jets do not get it. In the example files the b tag is a
   0/1 flag (in `hh4b_small.h5` 3.9 % of the events have four or more tagged jets and 81 % fewer than
   three), so most positions are set by the tie rule: tagged jets first, then untagged jets, each group
-  by decreasing pT. From this input the network learns which of the four candidates are tagged and the
-  pT order within the tagged and within the untagged jets.
+  by decreasing pT. The input is this position, not a tag flag: it shows where the tagged jets end only
+  when the pT order breaks there. In `hh4b_small.h5` 83 % of the events have both tagged and untagged
+  candidates, and in 79 % of these the first untagged candidate has a higher pT than the last tagged one.
 * `pair_symmetry: {leaves: output, composites: input}`: each Higgs candidate is computed for both
   orders of its two jets and the two results are averaged, so it does not depend on which jet comes
   first ([Options.md](./Options.md)).
+
+`rank` is optional: `examples/hh4b/hh4b.yaml` trains without it. Use it when the number of tagged jets
+varies from event to event, as here: in `hh4b_small.h5` 15 % of the HH events and 3 % of the multijet
+events have four or more tagged jets, the others fewer, so the b-tag ordering carries information about
+the tagging of the candidates. If the event selection requires four tagged jets, all four candidates are
+tagged and `rank btag` follows pT alone: it then carries no information about the tagging.
 
 Validate, train and evaluate it with the commands below, with `examples/hh4b/hh4b_btag_index.yaml` in
 place of `examples/hh4b/hh4b.yaml`. A model trained with `hh4b.yaml` does not load into this network.
