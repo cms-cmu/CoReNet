@@ -222,7 +222,7 @@ assign the jets the same way (for `b: jets btag 4`, the four jets most likely to
 
 | input | shape | content |
 |---|---|---|
-| one per set of assigned jets, e.g. `b`, `other` | (N, features + 1, n) | the `features` of the `n` jets, in configuration order, plus a presence flag |
+| one per set of assigned jets, e.g. `b`, `other` | (N, features + 1, n); (N, features + 2, n) with `rank` | the `features` of the `n` jets, in configuration order, then the `rank` input of a line with `rank <column>`, plus a presence flag |
 | one per single object, e.g. `lepton`, `met` | (N, features + 1, 1) | the same for a single object |
 | `event` | (N, n_event) | the event quantities (`nSelJets`, `HT`, ...) |
 
@@ -238,6 +238,17 @@ and `event` (N, 2); for HH → bb̄WW `b` (N, 5, 2), `q` (N, 5, 2), `lepton` (N,
 | `class_probabilities` | (N, n_classes) | probability of every class, columns `["rest", <outputs>...]` |
 | `views_<hypothesis>` | (N, V) | probability of every pairing of a hypothesis with several pairings |
 | `head_<output>` | (N,) | the extra binary score of every output after the first |
+
+```python
+import onnxruntime as ort
+from corenet import load_config
+from corenet.data import H5Dataset
+
+ds = H5Dataset("examples/data/hh4b_small.h5", load_config("examples/hh4b/hh4b.yaml"))
+sess = ort.InferenceSession("runs/hh4b/export/model_fold0.onnx")
+feeds = {i.name: ds.inputs[i.name][:100].numpy() for i in sess.get_inputs()}
+class_probabilities, views_HH = sess.run(None, feeds)
+```
 
 ### Report
 
@@ -259,17 +270,6 @@ Output:
 | `report.html` | self-contained page: run summary, training curves, ROC / AUC / score distributions, view probabilities and pairing accuracy against `TARGETS`, the inputs as the network embeds them, the raw inputs and the event weights ([docs/Report.md](docs/Report.md)) |
 
 Open `report.html` in any browser; from a cluster, copy it to your machine first (`scp <host>:runs/bbww/report.html .`).
-
-```python
-import onnxruntime as ort
-from corenet import load_config
-from corenet.data import H5Dataset
-
-ds = H5Dataset("examples/data/hh4b_small.h5", load_config("examples/hh4b/hh4b.yaml"))
-sess = ort.InferenceSession("runs/hh4b/export/model_fold0.onnx")
-feeds = {i.name: ds.inputs[i.name][:100].numpy() for i in sess.get_inputs()}
-class_probabilities, views_HH = sess.run(None, feeds)
-```
 
 ## Contributors
 

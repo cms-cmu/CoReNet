@@ -175,7 +175,8 @@ written to `eval_fold0.h5.json`. `eval_fold0.h5` contains
 | `EVENT/index`, `event`, `label`, `weight`, `fold` | (90829,) | row in the input file and the event's identifier, label, weight, fold |
 
 The indices 0..3 in `01|23` number the four b jets in the order they were taken by `b: jets btag 4`
-(tagged jets first), not the slots of `INPUTS/Source`.
+(tagged jets first), not the slots of `INPUTS/Source`. With `order pt` (`hh4b_btag_index.yaml`) they
+follow the pT order instead: 0 is the b jet with the highest pT.
 
 ```python
 import h5py

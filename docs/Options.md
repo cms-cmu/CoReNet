@@ -85,5 +85,6 @@ the thing most often changed ([EventInfo.md](./EventInfo.md)):
 |---|---|
 | how the b jets are chosen | `b: jets pt 4` (the four leading jets, b tag ignored) instead of `b: jets btag 4` |
 | how many other jets the Higgs candidates see | `other: jets rest 4` instead of `other: jets rest 8` |
+| the order in which the b jets are given, the b-tag index as an input | `b: jets btag 4 order pt rank btag` (`order <column>`, `rank <column>`) |
 
 Any change in `objects` or `training:` is a new network: run `corenet-validate` and retrain.

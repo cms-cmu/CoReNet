@@ -42,6 +42,7 @@ VARIANTS = {
     "ordered-output": ("ordered", "output"),
     "output-output": ("output", "output"),
     "input-input": ("input", "input"),
+    "ordered-ordered": ("ordered", "ordered"),  # neither level symmetric
 }
 # both levels exchange symmetric
 SYMMETRIC = ["output-input", "output-output", "input-input"]
@@ -247,9 +248,11 @@ def test_jet_exchange_invariance(variant, reflect_eta):
                 ), (mode, perm)
 
 
-@pytest.mark.parametrize("variant", ["ordered-input", "ordered-output"])
+@pytest.mark.parametrize(
+    "variant", ["ordered-input", "ordered-output", "ordered-ordered"]
+)
 def test_ordered_dijets_are_not_exchange_invariant(variant):
-    """Sensitivity guard: with ordered dijets (the default, and ordered-output) the same check fails."""
+    """Sensitivity guard: with ordered dijets (the default, ordered-output and ordered-ordered) the same check fails."""
     model, x = build(spec_of(variant))
     with torch.no_grad():
         for mode in ("train", "eval"):
@@ -300,10 +303,14 @@ def test_parameter_counts():
         "ordered-output": 1444,
         "output-output": 1444,
         "input-input": 1572,
+        "ordered-ordered": 1444,
     }
     # leaves ordered -> output: the state dict of the default
     assert keys["output-input"] == keys["ordered-input"]
     assert keys["output-output"] == keys["ordered-output"]  # leaves ordered -> output
+    assert (
+        keys["ordered-ordered"] == keys["ordered-output"]
+    )  # composites ordered -> output
     fixed = {k for k in keys["ordered-input"] if ".sym." in k or ".antisym." in k}
     assert len(fixed) == 4 and all(k.startswith("resnet.HH.") for k in fixed)
     assert {k: s for k, s in keys["ordered-input"].items() if k not in fixed} == keys[
