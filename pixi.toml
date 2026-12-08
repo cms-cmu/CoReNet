@@ -39,3 +39,5 @@ gpu = { features = ["gpu"], solve-group = "gpu" }
 
 [tasks]
 test = "pytest tests"
+lint = "ruff format --check . && ruff check ."
+cli = "corenet-train --help && corenet-evaluate --help && corenet-export --help && corenet-validate --help && corenet-report --help"

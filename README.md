@@ -30,7 +30,7 @@ This installs the command-line tools `corenet-validate`, `corenet-train`, `coren
 
 | package | minimum version | used for |
 |---|---|---|
-| Python | 3.9 | |
+| Python | 3.11 | |
 | PyTorch | 2.0 | the network |
 | NumPy | 1.21 | |
 | h5py | 3.0 | input and prediction files |
