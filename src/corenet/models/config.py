@@ -136,6 +136,10 @@ class TrainingSpec:
     # slot order, true runs the reinforce block for both orders with the same weights and averages the
     # results. Two interchangeable composites (the two Higgs of HH) always use the fixed (a+b)/2, |a-b|/2
     symmetric_pairs: bool = False
+    # opt-in LAYERNORM-FAST mode: freeze input embedders (nGhostBatches = 0 permanently), replace hidden
+    # normalization layers (features > 2) with direct dim=1 ChannelLayerNorm, and freeze low-dim
+    # normalization layers (features <= 2, e.g. 2-head attention score_GBN) as identity (m=0, s=1)
+    layer_norm: bool = False
 
 
 @dataclass
@@ -291,6 +295,7 @@ def _check_training(tr: dict) -> None:
         "phase_symmetric",
         "reflect_eta",
         "symmetric_pairs",
+        "layer_norm",
     ):
         if key in tr and not isinstance(tr[key], bool):
             raise ConfigError(f"training.{key} must be true or false, got {tr[key]!r}")

@@ -64,6 +64,7 @@ class GhostBatchNorm1d(nn.Module):
         self._n_ghost = number_of_ghost_batches * nAveraging
         self._ghost_batch_size = ghost_batch_size
         self._eta_float = float(eta)
+        self._frozen_ghost = False
         self.conv = False
         self.gamma = None
         self.bias = None
@@ -127,7 +128,17 @@ class GhostBatchNorm1d(nn.Module):
         self.initialized = True
         self.runningStats = False
 
+    def freeze_ghost_batches(self):
+        """Permanently lock ``nGhostBatches = 0`` so frozen statistics are never overwritten."""
+        self._frozen_ghost = True
+        self.nGhostBatches.zero_()
+        self._n_ghost = 0
+
     def setGhostBatches(self, nGhostBatches):
+        if self._frozen_ghost:
+            self.nGhostBatches.zero_()
+            self._n_ghost = 0
+            return
         self.nGhostBatches = torch.tensor(nGhostBatches, dtype=torch.long).to(
             self.nGhostBatches.device
         )
@@ -135,7 +146,11 @@ class GhostBatchNorm1d(nn.Module):
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
-        self._n_ghost = int(self.nGhostBatches)
+        if self._frozen_ghost:
+            self.nGhostBatches.zero_()
+            self._n_ghost = 0
+        else:
+            self._n_ghost = int(self.nGhostBatches)
         self._ghost_batch_size = int(self.ghost_batch_size)
         self._eta_float = float(self.eta)
 
@@ -252,6 +267,50 @@ class GhostBatchNorm1d(nn.Module):
         x = x * self.gamma.view(1, F, 1)
         if self.bias is not None:
             x = x + self.bias.view(1, F, 1)
+        return x
+
+
+class ChannelLayerNorm(GhostBatchNorm1d):
+    """Direct ``dim=1`` per-event, per-slot LayerNorm with the same state-dict keys as
+    ``GhostBatchNorm1d`` (zero transposes, zero GPU->CPU syncs, CUDA-Graph safe, ONNX opset-17).
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.freeze_ghost_batches()
+
+    @classmethod
+    def from_gbn(cls, gbn: GhostBatchNorm1d) -> ChannelLayerNorm:
+        """Build a ``ChannelLayerNorm`` with the architecture, parameters, and buffers of ``gbn``."""
+        has_conv = bool(gbn.conv)
+        bias = bool(gbn.conv.bias is not False) if has_conv else (gbn.bias is not None)
+        phase_symmetric = bool(gbn.conv.phase_symmetric) if has_conv else False
+        ln = cls(
+            features=gbn.features,
+            stride=gbn.stride,
+            bias=bias,
+            device=gbn.m.device,
+            name=gbn.name,
+            conv=has_conv,
+            features_out=gbn.features_out,
+            phase_symmetric=phase_symmetric,
+        ).to(gbn.m.device)
+        ln.load_state_dict(gbn.state_dict())
+        ln.runningStats = gbn.runningStats
+        ln.initialized = gbn.initialized
+        ln.freeze_ghost_batches()
+        return ln
+
+    def forward(self, x, mask=None):
+        mean = x.mean(dim=1, keepdim=True)
+        diff = x - mean
+        var = diff.square().mean(dim=1, keepdim=True)
+        x = diff * torch.rsqrt(var + self.eps)
+        if self.conv:
+            return self.conv(x)
+        x = x * self.gamma.view(1, self.features, 1)
+        if self.bias is not None:
+            x = x + self.bias.view(1, self.features, 1)
         return x
 
 
@@ -496,4 +555,11 @@ class MinimalAttention(nn.Module):
         return q, q0, v_weights
 
 
-__all__ = ["AttentionGate", "GhostBatchNorm1d", "MinimalAttention", "conv1d", "linear"]
+__all__ = [
+    "AttentionGate",
+    "ChannelLayerNorm",
+    "GhostBatchNorm1d",
+    "MinimalAttention",
+    "conv1d",
+    "linear",
+]
