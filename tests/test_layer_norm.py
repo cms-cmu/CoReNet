@@ -97,7 +97,9 @@ def test_layer_norm_structure_immutability_and_batch_independence():
             out1 = model(x1)["logits"][0]
             out2 = model(x2)["logits"][0]
         diff = float((out1 - out2).abs().max())
-        assert diff < 1e-5, f"{mode}() batch-independence violated: max diff = {diff:.3e}"
+        assert diff < 1e-5, (
+            f"{mode}() batch-independence violated: max diff = {diff:.3e}"
+        )
 
 
 def test_load_state_dict_keeps_frozen_ghost_batches():
