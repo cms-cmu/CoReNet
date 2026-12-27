@@ -34,7 +34,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from .blocks import GhostBatchNorm1d, MinimalAttention, linear
+from .blocks import ChannelLayerNorm, GhostBatchNorm1d, MinimalAttention, linear
 from .combinatorics import ResNetBlock, build_hypothesis_table
 from .config import KINEMATIC, ConfigError, NetworkSpec
 from .fourvectors import NonLU, PxPyPzE, addFourVectors, diObjectMass
@@ -449,6 +449,27 @@ class CoReNet(nn.Module):
                 )
             else:
                 self.aux_heads[o.name] = linear(self.d, 1, name=f"{o.name} head")
+
+        if tr.layer_norm:
+            self._enable_layer_norm()
+
+    def _enable_layer_norm(self):
+        """Convert normalization layers to native LAYERNORM-FAST mode (opt-in via ``training.layer_norm``)."""
+        input_ids = {id(m) for m in self._input_embedders()}
+
+        def _convert(parent: nn.Module):
+            for name, child in list(parent._modules.items()):
+                if child is None:
+                    continue
+                if isinstance(child, GhostBatchNorm1d):
+                    if id(child) in input_ids or child.features <= 2:
+                        child.freeze_ghost_batches()
+                    elif not isinstance(child, ChannelLayerNorm):
+                        parent._modules[name] = ChannelLayerNorm.from_gbn(child)
+                else:
+                    _convert(child)
+
+        _convert(self)
 
     # ------------------------------------------------------------------ structure helpers
     def _bottom_up(self, h):
