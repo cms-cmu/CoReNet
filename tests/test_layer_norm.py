@@ -36,7 +36,7 @@ def test_config_validation():
 
     bad = copy.deepcopy(hh4b_config())
     bad.setdefault("training", {})["layer_norm"] = "yes"
-    with pytest.raises(ConfigError, match="training.layer_norm"):
+    with pytest.raises(ConfigError, match=r"training\.layer_norm"):
         parse_config(bad)
 
 
